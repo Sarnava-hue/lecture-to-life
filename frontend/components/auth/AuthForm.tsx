@@ -14,8 +14,19 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { extractApiErrorMessage } from "@/lib/api-client";
+import { extractApiErrorMessage, isMockModeEnabled } from "@/lib/api-client";
 import { loginUser, registerUser } from "@/lib/services/study-service";
+
+function getSafeNextPath(): string {
+  if (typeof window === "undefined") {
+    return "/dashboard";
+  }
+  const raw = new URLSearchParams(window.location.search).get("next") ?? "";
+  if (raw.startsWith("/") && !raw.startsWith("//")) {
+    return raw;
+  }
+  return "/dashboard";
+}
 
 export interface AuthFormProps {
   mode: "login" | "register";
@@ -71,7 +82,7 @@ export default function AuthForm({ mode }: AuthFormProps) {
           password,
         });
       }
-      router.push("/dashboard");
+      router.push(getSafeNextPath());
     } catch (err) {
       const normalized = extractApiErrorMessage(err);
       setError(normalized.message);
@@ -124,9 +135,19 @@ export default function AuthForm({ mode }: AuthFormProps) {
           </div>
 
           <div className="space-y-1.5">
-            <label htmlFor="auth-password" className="text-xs font-medium">
-              Password
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="auth-password" className="text-xs font-medium">
+                Password
+              </label>
+              {!isRegister && (
+                <Link
+                  href="/forgot-password"
+                  className="text-xs font-medium text-primary hover:underline"
+                >
+                  Forgot password?
+                </Link>
+              )}
+            </div>
             <div className="relative">
               <Input
                 id="auth-password"
@@ -195,9 +216,11 @@ export default function AuthForm({ mode }: AuthFormProps) {
           </Link>
         </p>
 
-        <Link href="/dashboard" className="text-muted-foreground hover:text-foreground">
-          Continue to workspace preview →
-        </Link>
+        {isMockModeEnabled() && (
+          <Link href="/dashboard" className="text-muted-foreground hover:text-foreground">
+            Continue to workspace preview →
+          </Link>
+        )}
       </CardFooter>
     </Card>
   );

@@ -1,7 +1,11 @@
 import { AxiosError, type AxiosResponse } from "axios";
 import { describe, expect, it } from "vitest";
-import { ApiError, extractApiErrorMessage } from "@/lib/api-client";
-import { fetchLectures, submitQuizAttempt } from "@/lib/services/study-service";
+import { ApiError, extractApiErrorMessage, isMockModeEnabled } from "@/lib/api-client";
+import {
+  fetchDashboardSummary,
+  fetchLectures,
+  submitQuizAttempt,
+} from "@/lib/services/study-service";
 
 describe("api-client error normalization", () => {
   it("extracts FastAPI string detail errors", () => {
@@ -57,6 +61,14 @@ describe("study-service preview mode", () => {
   it("returns mock lectures list", async () => {
     const lectures = await fetchLectures();
     expect(lectures.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("returns dashboard summary with real metrics shape", async () => {
+    expect(isMockModeEnabled()).toBe(true);
+    const dashboard = await fetchDashboardSummary();
+    expect(dashboard.totalLectures).toBeGreaterThanOrEqual(3);
+    expect(dashboard.continueLearning).not.toBeNull();
+    expect(dashboard.recommendedActivities.length).toBeGreaterThanOrEqual(1);
   });
 
   it("calculates quiz attempt score in mock mode", async () => {

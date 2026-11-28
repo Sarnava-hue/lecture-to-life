@@ -15,10 +15,19 @@ All `/api/v1/*` routes except `/api/v1/auth/register`, `/api/v1/auth/login`, and
 
 | Method | Path | Body | Response | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/auth/register` | `{ name, email, password }` | `201 AuthResponse` | Returns JWT + `user` (`id` string) |
-| `POST` | `/api/v1/auth/login` | `{ email, password }` | `200 AuthResponse` | Used by frontend JSON login |
+| `POST` | `/api/v1/auth/register` | `{ name, email, password }` | `201 AuthResponse` | Creates `UserSession`, returns JWT + refresh token + `user` |
+| `POST` | `/api/v1/auth/login` | `{ email, password }` | `200 AuthResponse` | JSON login creating tracked session |
 | `POST` | `/api/v1/auth/token` | OAuth2 form (`username`, `password`) | `200 AuthResponse` | Used by Swagger UI Authorize |
-| `GET` | `/api/v1/auth/profile` | — | `200 UserResponse` | Current user profile |
+| `POST` | `/api/v1/auth/refresh` | `{ refresh_token }` | `200 AuthResponse` | Rotates refresh token & session JTI |
+| `POST` | `/api/v1/auth/logout` | Optional `{ refresh_token? }` | `200 MessageResponse` | Immediately revokes current session |
+| `POST` | `/api/v1/auth/logout-all` | `{ keepCurrent }` | `200 MessageResponse` | Revokes all active user sessions |
+| `GET` | `/api/v1/auth/sessions` | — | `200 UserSessionResponse[]` | Lists user's active sessions |
+| `DELETE` | `/api/v1/auth/sessions/{id}` | — | `204 No Content` | Revokes an owned session |
+| `GET` | `/api/v1/auth/profile` | — | `200 UserResponse` | Current user profile & study preferences |
+| `PATCH` | `/api/v1/auth/profile` | `{ name?, email?, fieldOfStudy?, bio?, dailyCardsGoal?, dailyStudyMinutesGoal?, preferredQuizDifficulty?, preferredExplanationLevel? }` | `200 UserResponse` | Updates persisted profile & study settings |
+| `POST` | `/api/v1/auth/change-password` | `{ currentPassword, newPassword }` | `200 MessageResponse` | Verifies current password & revokes other sessions |
+| `POST` | `/api/v1/auth/forgot-password` | `{ email }` | `200 MessageResponse` | Sends one-time reset link (non-enumerating) |
+| `POST` | `/api/v1/auth/reset-password` | `{ token, newPassword }` | `200 MessageResponse` | Resets password & revokes all active sessions |
 
 Auth endpoints enforce sliding-window rate limiting (`429 Too Many Requests`).
 
@@ -26,13 +35,24 @@ Auth endpoints enforce sliding-window rate limiting (`429 Too Many Requests`).
 
 | Method | Path | Input | Response | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| `GET` | `/api/v1/lectures` | `?limit=50&offset=0` | `200 Lecture[]` | CamelCase fields matching `frontend/types/study.ts` |
-| `POST` | `/api/v1/lectures/upload` | `multipart/form-data`: `file`, `title`, `subject`, `targets` | `201 UploadLectureResponse` | Streams & checks magic bytes (PDF, DOCX, TXT, MP3, WAV, M4A, MP4, WEBM up to 100 MB) |
-| `GET` | `/api/v1/lectures/{id}` | — | `200 Lecture` | Includes `segments`, `summary`, `keyTakeaways`, `conceptNodes`, `conceptEdges`, counts |
+| `GET` | `/api/v1/lectures` | `?limit=50&offset=0&subject_id=&course_id=&folder_id=&tag=&source_type=&status=&q=` | `200 Lecture[]` | Filtered user-isolated lecture list |
+| `POST` | `/api/v1/lectures/upload` | `multipart/form-data`: `file`, `title`, `subject`, `targets`, `subject_id?`, `course_id?`, `folder_id?`, `tags?`, `allow_duplicate?` | `201 UploadLectureResponse` | Streams & checks magic bytes across 14 formats + SHA-256 duplicate detection (`409`) |
+| `GET` | `/api/v1/lectures/{id}` | — | `200 Lecture` | Includes `segments`, `summary`, `keyTakeaways`, `conceptNodes`, `conceptEdges`, organization & counts |
+| `PATCH` | `/api/v1/lectures/{id}` | `{ title?, subject?, subjectId?, courseId?, folderId?, tags?, isArchived? }` | `200 Lecture` | Updates material organization & tags |
 | `GET` | `/api/v1/lectures/{id}/status` | — | `200 LectureStatusResponse` | `{ lecture_id, status, progress, error }` |
 | `GET` | `/api/v1/lectures/{id}/download` | — | `200 FileResponse` | Downloads original uploaded file |
+| `GET` | `/api/v1/lectures/{id}/preview` | — | `200 FileResponse` | Inline authenticated preview stream (`nosniff`) |
 | `POST` | `/api/v1/lectures/{id}/reprocess` | Optional `{ targets? }` | `202 UploadLectureResponse` | Re-runs extraction, chunking & AI generation |
 | `DELETE` | `/api/v1/lectures/{id}` | — | `204 No Content` | Deletes DB record & stored file |
+
+## Organization (`/api/v1/subjects`, `/api/v1/courses`, `/api/v1/folders`, `/api/v1/tags`)
+
+| Method | Path | Input | Response |
+| :--- | :--- | :--- | :--- |
+| `GET/POST/PATCH/DELETE` | `/api/v1/subjects` | `{ name, color?, description? }` | `SubjectResponse[]` / `201` / `200` / `204` |
+| `GET/POST/PATCH/DELETE` | `/api/v1/courses` | `{ title, code?, instructor?, term?, subjectId? }` | `CourseResponse[]` / `201` / `200` / `204` |
+| `GET/POST/PATCH/DELETE` | `/api/v1/folders` | `{ name, parentId?, subjectId? }` | `FolderResponse[]` / `201` / `200` / `204` |
+| `GET/POST/DELETE` | `/api/v1/tags` | `{ name, color? }` | `TagResponse[]` / `201` / `204` |
 
 ## Flashcards (`/api/v1/flashcards`)
 
@@ -50,10 +70,11 @@ Auth endpoints enforce sliding-window rate limiting (`429 Too Many Requests`).
 | `GET` | `/api/v1/quizzes` | Optional `?lecture_id=` | `200 Quiz[]` |
 | `POST` | `/api/v1/quizzes/{id}/attempt` | `{ answers: Record<string, int>, elapsedSeconds }` | `200 { quizId, scorePercent, correctCount, totalQuestions }` |
 
-## AI Tutor & Progress (`/api/v1/tutor`, `/api/v1/progress`)
+## AI Tutor & Progress (`/api/v1/tutor`, `/api/v1/progress`, `/api/v1/dashboard`)
 
-| Method | Path | Input | Response |
-| :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/tutor/ask` | `{ question, lectureId? }` | `200 { answer, citations: [{ lectureId, lectureTitle, reference }] }` |
-| `GET` | `/api/v1/tutor/history` | Optional `?lecture_id=` | `200 TutorHistoryMessage[]` |
-| `GET` | `/api/v1/progress` | — | `200 ProgressAnalyticsResponse` |
+| Method | Path | Input | Response | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/tutor/ask` | `{ question, lectureId? }` | `200 { answer, citations: [{ lectureId, lectureTitle, reference }] }` | Grounded RAG response |
+| `GET` | `/api/v1/tutor/history` | Optional `?lecture_id=` | `200 TutorHistoryMessage[]` | Persisted chat messages |
+| `GET` | `/api/v1/progress` | — | `200 ProgressAnalyticsResponse` | Weekly study, quiz trend, subject mastery, totals |
+| `GET` | `/api/v1/dashboard` | — | `200 DashboardSummaryResponse` | Personalized KPIs, continue-learning, due revisions & recommendations |

@@ -9,12 +9,14 @@ import {
   BookX,
   ClipboardCheck,
   Clock3,
+  Eye,
   Layers,
   Loader2,
   MessageCircle,
   Upload,
 } from "lucide-react";
 import LectureDetailTabs from "@/components/lectures/LectureDetailTabs";
+import MaterialPreviewDialog from "@/components/lectures/MaterialPreviewDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -35,6 +37,7 @@ export default function LectureDetailPage() {
     mockMode ? flashcardsData.filter((card) => card.lectureId === id) : []
   );
   const [loading, setLoading] = useState(!mockMode);
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   useEffect(() => {
     if (mockMode || !id) {
@@ -150,6 +153,15 @@ export default function LectureDetailPage() {
 
           <div className="flex flex-wrap gap-2">
             <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setPreviewOpen(true)}
+            >
+              <Eye size={15} />
+              Preview
+            </Button>
+            <Button
               render={<Link href={`/flashcards?lectureId=${lecture.id}`} />}
               nativeButton={false}
               variant="outline"
@@ -180,6 +192,11 @@ export default function LectureDetailPage() {
       </div>
 
       <LectureDetailTabs lecture={lecture} flashcards={lectureFlashcards} />
+
+      <MaterialPreviewDialog
+        lecture={previewOpen ? lecture : null}
+        onClose={() => setPreviewOpen(false)}
+      />
     </div>
   );
 }

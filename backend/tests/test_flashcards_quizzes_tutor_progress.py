@@ -10,10 +10,11 @@ def _upload_sample_lecture(
     subject: str = "Databases",
 ) -> str:
     content = (
-        b"First Normal Form requires every column to store atomic values without repeating groups.\n\n"
-        b"Second Normal Form removes partial functional dependencies on composite candidate keys.\n\n"
-        b"Third Normal Form eliminates transitive dependencies between non-key attributes."
-    )
+        f"Topic: {title} ({subject}).\n\n"
+        "First Normal Form requires every column to store atomic values without repeating groups.\n\n"
+        "Second Normal Form removes partial functional dependencies on composite candidate keys.\n\n"
+        "Third Normal Form eliminates transitive dependencies between non-key attributes."
+    ).encode("utf-8")
     res = client.post(
         "/api/v1/lectures/upload",
         headers=headers,
@@ -183,4 +184,48 @@ def test_quizzes_tutor_and_progress_analytics(
     assert progress["subjectMastery"][0]["subject"] == "Databases"
     assert progress["totalFlashcards"] >= 1
     assert progress["totalQuizzes"] == 1
+    assert progress["totalLectures"] == 1
     assert len(progress["recentLectures"]) == 1
+
+    dashboard_res = client.get("/api/v1/dashboard", headers=auth_headers)
+    assert dashboard_res.status_code == 200
+    dashboard = dashboard_res.json()
+    assert dashboard["userName"] == "Sarnava Member1"
+    assert dashboard["totalLectures"] == 1
+    assert dashboard["totalMaterials"] == 1
+    assert dashboard["generatedNotes"] == 1
+    assert dashboard["totalQuizAttempts"] == 1
+    assert dashboard["averageQuizScore"] == 100
+    assert dashboard["streakDays"] >= 1
+    assert dashboard["continueLearning"]["lectureId"] == lecture_id
+    assert len(dashboard["recentlyStudiedTopics"]) >= 1
+    assert len(dashboard["recommendedActivities"]) >= 1
+
+
+def test_dashboard_and_progress_count_all_lectures_beyond_five(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    second_user_headers: dict[str, str],
+) -> None:
+    for idx in range(6):
+        _upload_sample_lecture(
+            client,
+            auth_headers,
+            title=f"Lecture {idx + 1}",
+            subject="Systems",
+        )
+
+    progress = client.get("/api/v1/progress", headers=auth_headers).json()
+    assert progress["totalLectures"] == 6
+    assert len(progress["recentLectures"]) == 5
+
+    dashboard = client.get("/api/v1/dashboard", headers=auth_headers).json()
+    assert dashboard["totalLectures"] == 6
+    assert dashboard["totalMaterials"] == 6
+    assert len(dashboard["recentLectures"]) == 5
+
+    # User 2 remains isolated with zero lectures and onboarding recommendation.
+    other_dash = client.get("/api/v1/dashboard", headers=second_user_headers).json()
+    assert other_dash["totalLectures"] == 0
+    assert other_dash["continueLearning"] is None
+    assert other_dash["recommendedActivities"][0]["href"] == "/lectures/upload"

@@ -133,7 +133,88 @@ class ProgressAnalyticsResponse(BaseModel):
     quiz_trend: list[QuizScorePointSchema] = Field(alias="quizTrend")
     subject_mastery: list[SubjectMasteryPointSchema] = Field(alias="subjectMastery")
     recent_lectures: list[LectureResponse] = Field(alias="recentLectures")
+    total_lectures: int = Field(default=0, alias="totalLectures")
+    total_study_minutes: int = Field(default=0, alias="totalStudyMinutes")
     total_flashcards: int = Field(alias="totalFlashcards")
+    flashcards_due: int = Field(default=0, alias="flashcardsDue")
     total_quizzes: int = Field(alias="totalQuizzes")
+    average_quiz_score: int | None = Field(default=None, alias="averageQuizScore")
+    streak_days: int = Field(default=0, alias="streakDays")
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class RecentTopicSchema(BaseModel):
+    lecture_id: StrId = Field(alias="lectureId")
+    lecture_title: str = Field(alias="lectureTitle")
+    subject: str
+    activity_type: str = Field(alias="activityType")
+    studied_at: str = Field(alias="studiedAt")
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class RecommendedActivitySchema(BaseModel):
+    id: str
+    title: str
+    description: str
+    category: str
+    href: str
+    priority: Literal["high", "medium", "low"] = "medium"
+
+
+class UpcomingRevisionSchema(BaseModel):
+    lecture_id: StrId = Field(alias="lectureId")
+    lecture_title: str = Field(alias="lectureTitle")
+    subject: str
+    due_count: int = Field(alias="dueCount")
+    reason: str
+    href: str
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class ContinueLearningSchema(BaseModel):
+    lecture_id: StrId = Field(alias="lectureId")
+    title: str
+    subject: str
+    source_type: str = Field(alias="sourceType")
+    duration: str
+    progress_percent: int = Field(alias="progressPercent")
+    last_activity_at: str = Field(alias="lastActivityAt")
+    href: str
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class DashboardSummaryResponse(BaseModel):
+    user_name: str = Field(alias="userName")
+    total_lectures: int = Field(alias="totalLectures")
+    total_materials: int = Field(alias="totalMaterials")
+    total_study_minutes: int = Field(alias="totalStudyMinutes")
+    generated_notes: int = Field(alias="generatedNotes")
+    flashcards_due: int = Field(alias="flashcardsDue")
+    total_flashcards: int = Field(alias="totalFlashcards")
+    mastered_flashcards: int = Field(alias="masteredFlashcards")
+    total_quizzes: int = Field(alias="totalQuizzes")
+    total_quiz_attempts: int = Field(alias="totalQuizAttempts")
+    average_quiz_score: int | None = Field(alias="averageQuizScore")
+    streak_days: int = Field(alias="streakDays")
+    learning_progress_percent: int = Field(alias="learningProgressPercent")
+    recent_lectures: list[LectureResponse] = Field(alias="recentLectures")
+    recently_studied_topics: list[RecentTopicSchema] = Field(
+        alias="recentlyStudiedTopics"
+    )
+    recommended_activities: list[RecommendedActivitySchema] = Field(
+        alias="recommendedActivities"
+    )
+    upcoming_revisions: list[UpcomingRevisionSchema] = Field(
+        alias="upcomingRevisions"
+    )
+    continue_learning: ContinueLearningSchema | None = Field(
+        default=None, alias="continueLearning"
+    )
+    weekly_study: list[WeeklyStudyPointSchema] = Field(alias="weeklyStudy")
+    subject_mastery: list[SubjectMasteryPointSchema] = Field(alias="subjectMastery")
 
     model_config = ConfigDict(populate_by_name=True)

@@ -1,3 +1,5 @@
+import hashlib
+import secrets
 from datetime import datetime, timedelta, timezone
 
 from jose import JWTError, jwt
@@ -17,7 +19,7 @@ pwd_context = CryptContext(
 def hash_password(password: str) -> str:
     """Hash a plaintext password using bcrypt after validating its byte length."""
     if len(password.encode("utf-8")) > MAX_BCRYPT_PASSWORD_BYTES:
-        raise ValueError("Password must not exceed 72 bytes.")
+        raise ValueError("Password must not exceed 72 UTF-8 bytes.")
     return pwd_context.hash(password)
 
 
@@ -28,11 +30,22 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     return pwd_context.verify(plain_password, hashed_password)
 
 
+def generate_opaque_token(num_bytes: int = 32) -> str:
+    """Generate a cryptographically secure URL-safe random token."""
+    return secrets.token_urlsafe(num_bytes)
+
+
+def hash_token(raw_token: str) -> str:
+    """Return a deterministic SHA-256 hex digest for storing opaque tokens safely."""
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
 def create_access_token(
     data: dict,
     expires_delta: timedelta | None = None,
+    session_token_id: str | None = None,
 ) -> str:
-    """Create a signed HS256 JWT access token."""
+    """Create a signed HS256 JWT access token with optional session JTI binding."""
     to_encode = data.copy()
     now = datetime.now(timezone.utc)
     expire = (
@@ -41,6 +54,8 @@ def create_access_token(
         else now + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     )
     to_encode.update({"exp": expire, "iat": now, "type": "access"})
+    if session_token_id:
+        to_encode["jti"] = session_token_id
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=ALGORITHM)
 
 

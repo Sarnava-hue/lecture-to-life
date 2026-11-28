@@ -1,6 +1,14 @@
 export type LectureStatus = "ready" | "processing" | "failed";
 
-export type LectureSourceType = "pdf" | "docx" | "txt" | "audio";
+export type LectureSourceType =
+  | "pdf"
+  | "docx"
+  | "txt"
+  | "pptx"
+  | "ppt"
+  | "image"
+  | "audio"
+  | "video";
 
 export interface LectureSegment {
   id: string;
@@ -28,8 +36,20 @@ export interface Lecture {
   id: string;
   title: string;
   subject: string;
+  subjectId?: string | null;
+  courseId?: string | null;
+  courseTitle?: string | null;
+  folderId?: string | null;
+  folderName?: string | null;
+  tags?: string[];
+  filename?: string;
+  contentType?: string;
+  fileSize?: number;
+  fileHash?: string;
+  isArchived?: boolean;
   duration: string;
   status: LectureStatus;
+  errorMessage?: string | null;
   sourceType: LectureSourceType;
   uploadedAt: string;
   summary: string;

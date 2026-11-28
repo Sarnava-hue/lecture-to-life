@@ -1,0 +1,1005 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import Link from "next/link";
+import {
+  AlertCircle,
+  BookOpen,
+  Download,
+  Eye,
+  FileAudio,
+  FileImage,
+  FileText,
+  Film,
+  Folder,
+  FolderKanban,
+  FolderPlus,
+  Pencil,
+  Plus,
+  Presentation,
+  RefreshCw,
+  Search,
+  Tag as TagIcon,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import MaterialPreviewDialog from "@/components/lectures/MaterialPreviewDialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { extractApiErrorMessage, isMockModeEnabled } from "@/lib/api-client";
+import {
+  createCourse,
+  createFolder,
+  createSubject,
+  deleteLecture,
+  downloadLectureFile,
+  fetchCourses,
+  fetchFolders,
+  fetchLectures,
+  fetchSubjects,
+  fetchTags,
+  reprocessLecture,
+  updateLecture,
+} from "@/lib/services/study-service";
+import type {
+  CourseItem,
+  FolderItem,
+  SubjectItem,
+  TagItem,
+} from "@/types/api";
+import type { Lecture, LectureSourceType } from "@/types/study";
+
+function formatBytes(bytes?: number): string {
+  if (!bytes || bytes <= 0) {
+    return "—";
+  }
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function formatDate(value: string): string {
+  const parsed = Date.parse(value);
+  if (Number.isNaN(parsed)) {
+    return value;
+  }
+  return new Date(parsed).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+function renderSourceIcon(sourceType: LectureSourceType) {
+  switch (sourceType) {
+    case "audio":
+      return <FileAudio size={20} />;
+    case "video":
+      return <Film size={20} />;
+    case "image":
+      return <FileImage size={20} />;
+    case "pptx":
+    case "ppt":
+      return <Presentation size={20} />;
+    default:
+      return <FileText size={20} />;
+  }
+}
+
+export default function MaterialsPage() {
+  const mockMode = isMockModeEnabled();
+
+  const [materials, setMaterials] = useState<Lecture[]>([]);
+  const [subjects, setSubjects] = useState<SubjectItem[]>([]);
+  const [courses, setCourses] = useState<CourseItem[]>([]);
+  const [folders, setFolders] = useState<FolderItem[]>([]);
+  const [tags, setTags] = useState<TagItem[]>([]);
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
+  const [typeFilter, setTypeFilter] = useState("all");
+  const [subjectFilter, setSubjectFilter] = useState("all");
+  const [courseFilter, setCourseFilter] = useState("all");
+  const [folderFilter, setFolderFilter] = useState("all");
+  const [tagFilter, setTagFilter] = useState("all");
+
+  const [reprocessingId, setReprocessingId] = useState<string | null>(null);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Lecture | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<Lecture | null>(null);
+
+  const [editTarget, setEditTarget] = useState<Lecture | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editSubject, setEditSubject] = useState("");
+  const [editSubjectId, setEditSubjectId] = useState("");
+  const [editCourseId, setEditCourseId] = useState("");
+  const [editFolderId, setEditFolderId] = useState("");
+  const [editTags, setEditTags] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const [orgModalOpen, setOrgModalOpen] = useState(false);
+  const [newSubjectName, setNewSubjectName] = useState("");
+  const [newCourseTitle, setNewCourseTitle] = useState("");
+  const [newCourseCode, setNewCourseCode] = useState("");
+  const [newCourseSubjectId, setNewCourseSubjectId] = useState("");
+  const [newFolderName, setNewFolderName] = useState("");
+
+  const loadWorkspace = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const [docs, subList, courseList, folderList, tagList] = await Promise.all([
+        fetchLectures(),
+        fetchSubjects(),
+        fetchCourses(),
+        fetchFolders(),
+        fetchTags(),
+      ]);
+      setMaterials(docs);
+      setSubjects(subList);
+      setCourses(courseList);
+      setFolders(folderList);
+      setTags(tagList);
+    } catch (err) {
+      setError(extractApiErrorMessage(err).message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([
+      fetchLectures(),
+      fetchSubjects(),
+      fetchCourses(),
+      fetchFolders(),
+      fetchTags(),
+    ])
+      .then(([docs, subList, courseList, folderList, tagList]) => {
+        if (cancelled) {
+          return;
+        }
+        setMaterials(docs);
+        setSubjects(subList);
+        setCourses(courseList);
+        setFolders(folderList);
+        setTags(tagList);
+        setError("");
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(extractApiErrorMessage(err).message);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const filtered = useMemo(() => {
+    const normalized = query.trim().toLowerCase();
+    return materials.filter((item) => {
+      const matchesType =
+        typeFilter === "all" || item.sourceType === typeFilter;
+      const matchesSubject =
+        subjectFilter === "all" ||
+        item.subjectId === subjectFilter ||
+        item.subject === subjectFilter;
+      const matchesCourse =
+        courseFilter === "all" || item.courseId === courseFilter;
+      const matchesFolder =
+        folderFilter === "all" || item.folderId === folderFilter;
+      const matchesTag =
+        tagFilter === "all" || (item.tags ?? []).includes(tagFilter);
+      const matchesQuery =
+        !normalized ||
+        item.title.toLowerCase().includes(normalized) ||
+        item.subject.toLowerCase().includes(normalized) ||
+        (item.filename ?? "").toLowerCase().includes(normalized) ||
+        (item.tags ?? []).some((t) => t.toLowerCase().includes(normalized));
+      return (
+        matchesType &&
+        matchesSubject &&
+        matchesCourse &&
+        matchesFolder &&
+        matchesTag &&
+        matchesQuery
+      );
+    });
+  }, [
+    courseFilter,
+    folderFilter,
+    materials,
+    query,
+    subjectFilter,
+    tagFilter,
+    typeFilter,
+  ]);
+
+  function openEditDialog(item: Lecture) {
+    setEditTarget(item);
+    setEditTitle(item.title);
+    setEditSubject(item.subject);
+    setEditSubjectId(item.subjectId ?? "");
+    setEditCourseId(item.courseId ?? "");
+    setEditFolderId(item.folderId ?? "");
+    setEditTags((item.tags ?? []).join(", "));
+  }
+
+  async function handleSaveEdit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editTarget) {
+      return;
+    }
+    setSavingEdit(true);
+    setError("");
+    try {
+      const tagList = editTags
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const selectedSubjectRecord = subjects.find((s) => s.id === editSubjectId);
+      const updated = await updateLecture(editTarget.id, {
+        title: editTitle.trim() || editTarget.title,
+        subject:
+          selectedSubjectRecord?.name || editSubject.trim() || "General",
+        subjectId: editSubjectId ? Number(editSubjectId) : null,
+        courseId: editCourseId ? Number(editCourseId) : null,
+        folderId: editFolderId ? Number(editFolderId) : null,
+        tags: tagList,
+      });
+      setMaterials((prev) =>
+        prev.map((m) => (m.id === updated.id ? updated : m))
+      );
+      setEditTarget(null);
+      if (!mockMode) {
+        const [subList, courseList, folderList, refreshedTags] =
+          await Promise.all([
+            fetchSubjects(),
+            fetchCourses(),
+            fetchFolders(),
+            fetchTags(),
+          ]);
+        setSubjects(subList);
+        setCourses(courseList);
+        setFolders(folderList);
+        setTags(refreshedTags);
+      }
+    } catch (err) {
+      setError(extractApiErrorMessage(err).message);
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  async function handleCreateSubject(e: FormEvent) {
+    e.preventDefault();
+    if (!newSubjectName.trim()) {
+      return;
+    }
+    try {
+      const created = await createSubject({ name: newSubjectName.trim() });
+      setSubjects((prev) => [...prev, created]);
+      setNewSubjectName("");
+    } catch (err) {
+      setError(extractApiErrorMessage(err).message);
+    }
+  }
+
+  async function handleCreateCourse(e: FormEvent) {
+    e.preventDefault();
+    if (!newCourseTitle.trim()) {
+      return;
+    }
+    try {
+      const created = await createCourse({
+        title: newCourseTitle.trim(),
+        code: newCourseCode.trim(),
+        subjectId: newCourseSubjectId ? Number(newCourseSubjectId) : null,
+      });
+      setCourses((prev) => [...prev, created]);
+      setNewCourseTitle("");
+      setNewCourseCode("");
+    } catch (err) {
+      setError(extractApiErrorMessage(err).message);
+    }
+  }
+
+  async function handleCreateFolder(e: FormEvent) {
+    e.preventDefault();
+    if (!newFolderName.trim()) {
+      return;
+    }
+    try {
+      const created = await createFolder({ name: newFolderName.trim() });
+      setFolders((prev) => [...prev, created]);
+      setNewFolderName("");
+    } catch (err) {
+      setError(extractApiErrorMessage(err).message);
+    }
+  }
+
+  async function handleDownload(item: Lecture) {
+    setDownloadingId(item.id);
+    setError("");
+    try {
+      await downloadLectureFile(item.id, item.filename || item.title);
+    } catch (err) {
+      setError(extractApiErrorMessage(err).message);
+    } finally {
+      setDownloadingId(null);
+    }
+  }
+
+  async function handleReprocess(item: Lecture) {
+    setReprocessingId(item.id);
+    setError("");
+    try {
+      await reprocessLecture(item.id);
+      await loadWorkspace();
+    } catch (err) {
+      setError(extractApiErrorMessage(err).message);
+    } finally {
+      setReprocessingId(null);
+    }
+  }
+
+  async function confirmDelete() {
+    if (!deleteTarget) {
+      return;
+    }
+    const targetId = deleteTarget.id;
+    const prev = materials;
+    setMaterials((list) => list.filter((item) => item.id !== targetId));
+    setDeleteTarget(null);
+    try {
+      await deleteLecture(targetId);
+    } catch (err) {
+      setMaterials(prev);
+      setError(extractApiErrorMessage(err).message);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-3xl font-bold text-foreground">Study Materials</h1>
+          <p className="mt-1.5 text-muted-foreground">
+            Organize multimodal files by subject, course, folder, and tags with preview and duplicate protection.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {!mockMode && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setOrgModalOpen(true)}
+              className="h-10 rounded-xl px-4 text-sm"
+            >
+              <FolderPlus size={16} />
+              Subjects, Courses &amp; Folders
+            </Button>
+          )}
+          <Button
+            render={<Link href="/lectures/upload" />}
+            nativeButton={false}
+            className="h-10 rounded-xl px-4 text-sm font-semibold"
+          >
+            <Upload size={16} />
+            Upload Materials
+          </Button>
+        </div>
+      </div>
+
+      <div className="space-y-3 rounded-2xl border border-border bg-card p-4 shadow-xs">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="relative w-full lg:max-w-sm">
+            <Search
+              size={16}
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+            />
+            <Input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search title, filename, subject, or tag..."
+              className="h-9 pl-9"
+            />
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              "all",
+              "pdf",
+              "docx",
+              "pptx",
+              "ppt",
+              "image",
+              "audio",
+              "video",
+              "txt",
+            ].map((kind) => (
+              <Button
+                key={kind}
+                type="button"
+                size="xs"
+                variant={typeFilter === kind ? "default" : "outline"}
+                onClick={() => setTypeFilter(kind)}
+                className="rounded-full uppercase"
+              >
+                {kind === "all" ? "All" : kind}
+              </Button>
+            ))}
+          </div>
+        </div>
+
+        {(subjects.length > 0 ||
+          courses.length > 0 ||
+          folders.length > 0 ||
+          tags.length > 0) && (
+          <div className="grid gap-2.5 border-t border-border pt-3 sm:grid-cols-2 lg:grid-cols-4">
+            <select
+              aria-label="Filter by subject"
+              value={subjectFilter}
+              onChange={(e) => setSubjectFilter(e.target.value)}
+              className="h-8 rounded-lg border border-border bg-background px-2.5 text-xs"
+            >
+              <option value="all">All Subjects</option>
+              {subjects.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name} ({s.lectureCount})
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by course"
+              value={courseFilter}
+              onChange={(e) => setCourseFilter(e.target.value)}
+              className="h-8 rounded-lg border border-border bg-background px-2.5 text-xs"
+            >
+              <option value="all">All Courses</option>
+              {courses.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.code ? `${c.code} · ${c.title}` : c.title} ({c.lectureCount})
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by folder"
+              value={folderFilter}
+              onChange={(e) => setFolderFilter(e.target.value)}
+              className="h-8 rounded-lg border border-border bg-background px-2.5 text-xs"
+            >
+              <option value="all">All Folders</option>
+              {folders.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name} ({f.lectureCount})
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by tag"
+              value={tagFilter}
+              onChange={(e) => setTagFilter(e.target.value)}
+              className="h-8 rounded-lg border border-border bg-background px-2.5 text-xs"
+            >
+              <option value="all">All Tags</option>
+              {tags.map((t) => (
+                <option key={t.id} value={t.name}>
+                  #{t.name} ({t.lectureCount})
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+      </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+        >
+          <AlertCircle size={16} />
+          {error}
+        </div>
+      )}
+
+      {loading ? (
+        <div className="space-y-3">
+          {[1, 2, 3].map((slot) => (
+            <Skeleton key={slot} className="h-24 w-full rounded-2xl" />
+          ))}
+        </div>
+      ) : filtered.length === 0 ? (
+        <Card className="rounded-2xl py-12 text-center shadow-sm">
+          <CardContent className="space-y-3 px-6">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <FolderKanban size={22} />
+            </div>
+            <h2 className="text-lg font-semibold text-foreground">
+              No study materials found
+            </h2>
+            <p className="mx-auto max-w-md text-sm text-muted-foreground">
+              Upload PDFs, slides, images, documents, or audio/video recordings to organize and preview them here.
+            </p>
+            <Button
+              render={<Link href="/lectures/upload" />}
+              nativeButton={false}
+              size="sm"
+            >
+              <Upload size={15} />
+              Upload Material
+            </Button>
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="space-y-3">
+          {filtered.map((item) => (
+            <Card key={item.id} className="rounded-2xl py-4 shadow-xs">
+              <CardContent className="flex flex-col justify-between gap-4 px-5 lg:flex-row lg:items-center">
+                <div className="flex min-w-0 items-start gap-3.5">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                    {renderSourceIcon(item.sourceType)}
+                  </div>
+
+                  <div className="min-w-0 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Link
+                        href={`/lectures/${item.id}`}
+                        className="truncate font-semibold text-foreground hover:text-primary hover:underline"
+                      >
+                        {item.title}
+                      </Link>
+                      <Badge variant="outline" className="uppercase">
+                        {item.sourceType}
+                      </Badge>
+                      <Badge
+                        variant={
+                          item.status === "failed"
+                            ? "destructive"
+                            : item.status === "processing"
+                              ? "secondary"
+                              : "default"
+                        }
+                        className="capitalize"
+                      >
+                        {item.status}
+                      </Badge>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                      <Badge variant="secondary">{item.subject}</Badge>
+                      {item.courseTitle && (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 font-medium text-foreground">
+                          <BookOpen size={11} />
+                          {item.courseTitle}
+                        </span>
+                      )}
+                      {item.folderName && (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5">
+                          <Folder size={11} />
+                          {item.folderName}
+                        </span>
+                      )}
+                      {(item.tags ?? []).map((tagName) => (
+                        <span
+                          key={`${item.id}-${tagName}`}
+                          className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[11px]"
+                        >
+                          <TagIcon size={10} />
+                          {tagName}
+                        </span>
+                      ))}
+                    </div>
+
+                    <p className="truncate text-xs text-muted-foreground">
+                      {item.filename ? `${item.filename} · ` : ""}
+                      {`${formatBytes(item.fileSize)} · ${item.duration} · ${formatDate(item.uploadedAt)}`}
+                    </p>
+
+                    {item.errorMessage && (
+                      <p className="text-xs text-destructive">
+                        {item.errorMessage}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setPreviewTarget(item)}
+                  >
+                    <Eye size={14} />
+                    Preview
+                  </Button>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => openEditDialog(item)}
+                  >
+                    <Pencil size={14} />
+                    Organize
+                  </Button>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={downloadingId === item.id}
+                    onClick={() => void handleDownload(item)}
+                  >
+                    <Download size={14} />
+                    {downloadingId === item.id ? "Downloading..." : "Download"}
+                  </Button>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={
+                      reprocessingId === item.id || item.status === "processing"
+                    }
+                    onClick={() => void handleReprocess(item)}
+                  >
+                    <RefreshCw
+                      size={14}
+                      className={
+                        reprocessingId === item.id ? "animate-spin" : ""
+                      }
+                    />
+                    Reprocess
+                  </Button>
+
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setDeleteTarget(item)}
+                    className="text-muted-foreground hover:text-destructive"
+                  >
+                    <Trash2 size={14} />
+                    Delete
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      )}
+
+      <MaterialPreviewDialog
+        lecture={previewTarget}
+        onClose={() => setPreviewTarget(null)}
+      />
+
+      <Dialog
+        open={Boolean(editTarget)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setEditTarget(null);
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Organize material</DialogTitle>
+            <DialogDescription>
+              Update title, subject, course, folder, and tags for this material.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSaveEdit} className="space-y-4">
+            <div className="space-y-1.5">
+              <label htmlFor="edit-title" className="text-xs font-medium">
+                Title
+              </label>
+              <Input
+                id="edit-title"
+                value={editTitle}
+                onChange={(e) => setEditTitle(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <label htmlFor="edit-subject" className="text-xs font-medium">
+                  Subject Name
+                </label>
+                <Input
+                  id="edit-subject"
+                  value={editSubject}
+                  onChange={(e) => setEditSubject(e.target.value)}
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="edit-subject-id" className="text-xs font-medium">
+                  Subject Record
+                </label>
+                <select
+                  id="edit-subject-id"
+                  value={editSubjectId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setEditSubjectId(nextId);
+                    const matched = subjects.find((s) => s.id === nextId);
+                    if (matched) {
+                      setEditSubject(matched.name);
+                    }
+                  }}
+                  className="h-9 w-full rounded-lg border border-border bg-background px-2.5 text-sm"
+                >
+                  <option value="">None</option>
+                  {subjects.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <label htmlFor="edit-course-id" className="text-xs font-medium">
+                  Course
+                </label>
+                <select
+                  id="edit-course-id"
+                  value={editCourseId}
+                  onChange={(e) => setEditCourseId(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-border bg-background px-2.5 text-sm"
+                >
+                  <option value="">No course</option>
+                  {courses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.code ? `${c.code} · ${c.title}` : c.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="edit-folder-id" className="text-xs font-medium">
+                  Folder
+                </label>
+                <select
+                  id="edit-folder-id"
+                  value={editFolderId}
+                  onChange={(e) => setEditFolderId(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-border bg-background px-2.5 text-sm"
+                >
+                  <option value="">Root library</option>
+                  {folders.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="edit-tags" className="text-xs font-medium">
+                Tags (comma-separated)
+              </label>
+              <Input
+                id="edit-tags"
+                value={editTags}
+                onChange={(e) => setEditTags(e.target.value)}
+                placeholder="exam, chapter-2, formula"
+              />
+            </div>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setEditTarget(null)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={savingEdit}>
+                {savingEdit ? "Saving..." : "Save Organization"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={orgModalOpen} onOpenChange={setOrgModalOpen}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Subjects, Courses &amp; Folders</DialogTitle>
+            <DialogDescription>
+              Create academic containers to keep your lecture library organized.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="grid gap-4 md:grid-cols-3">
+            <Card className="py-4">
+              <CardHeader className="px-4">
+                <CardTitle className="text-sm">Subjects</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3 px-4">
+                <form onSubmit={handleCreateSubject} className="flex gap-1.5">
+                  <Input
+                    value={newSubjectName}
+                    onChange={(e) => setNewSubjectName(e.target.value)}
+                    placeholder="New subject"
+                    className="h-8 text-xs"
+                  />
+                  <Button type="submit" size="icon-sm" aria-label="Add subject">
+                    <Plus size={14} />
+                  </Button>
+                </form>
+                <div className="max-h-40 space-y-1 overflow-y-auto text-xs">
+                  {subjects.map((s) => (
+                    <div
+                      key={s.id}
+                      className="flex items-center justify-between rounded bg-muted/40 px-2 py-1"
+                    >
+                      <span className="truncate">{s.name}</span>
+                      <Badge variant="secondary">{s.lectureCount}</Badge>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="py-4">
+              <CardHeader className="px-4">
+                <CardTitle className="text-sm">Courses</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3 px-4">
+                <form onSubmit={handleCreateCourse} className="space-y-1.5">
+                  <Input
+                    value={newCourseCode}
+                    onChange={(e) => setNewCourseCode(e.target.value)}
+                    placeholder="Code (CS-301)"
+                    className="h-8 text-xs"
+                  />
+                  <Input
+                    value={newCourseTitle}
+                    onChange={(e) => setNewCourseTitle(e.target.value)}
+                    placeholder="Course title"
+                    className="h-8 text-xs"
+                  />
+                  {subjects.length > 0 && (
+                    <select
+                      value={newCourseSubjectId}
+                      onChange={(e) => setNewCourseSubjectId(e.target.value)}
+                      className="h-8 w-full rounded border border-border bg-background px-2 text-xs"
+                    >
+                      <option value="">Any subject</option>
+                      {subjects.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <Button type="submit" size="xs" className="w-full">
+                    <Plus size={13} />
+                    Add Course
+                  </Button>
+                </form>
+                <div className="max-h-32 space-y-1 overflow-y-auto text-xs">
+                  {courses.map((c) => (
+                    <div
+                      key={c.id}
+                      className="flex items-center justify-between rounded bg-muted/40 px-2 py-1"
+                    >
+                      <span className="truncate">
+                        {c.code ? `${c.code} · ${c.title}` : c.title}
+                      </span>
+                      <Badge variant="secondary">{c.lectureCount}</Badge>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="py-4">
+              <CardHeader className="px-4">
+                <CardTitle className="text-sm">Folders</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3 px-4">
+                <form onSubmit={handleCreateFolder} className="flex gap-1.5">
+                  <Input
+                    value={newFolderName}
+                    onChange={(e) => setNewFolderName(e.target.value)}
+                    placeholder="New folder"
+                    className="h-8 text-xs"
+                  />
+                  <Button type="submit" size="icon-sm" aria-label="Add folder">
+                    <Plus size={14} />
+                  </Button>
+                </form>
+                <div className="max-h-40 space-y-1 overflow-y-auto text-xs">
+                  {folders.map((f) => (
+                    <div
+                      key={f.id}
+                      className="flex items-center justify-between rounded bg-muted/40 px-2 py-1"
+                    >
+                      <span className="truncate">{f.name}</span>
+                      <Badge variant="secondary">{f.lectureCount}</Badge>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeleteTarget(null);
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete material?</DialogTitle>
+            <DialogDescription>
+              This permanently removes &ldquo;{deleteTarget?.title}&rdquo; and its generated study resources.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setDeleteTarget(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() => void confirmDelete()}
+            >
+              Delete
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

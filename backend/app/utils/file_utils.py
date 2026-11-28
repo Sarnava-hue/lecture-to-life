@@ -1,3 +1,4 @@
+import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -32,10 +33,39 @@ ALLOWED_FORMATS: dict[str, FileFormatSpec] = {
             }
         ),
     ),
+    ".pptx": FileFormatSpec(
+        extension=".pptx",
+        source_type="pptx",
+        content_types=frozenset(
+            {
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            }
+        ),
+    ),
+    ".ppt": FileFormatSpec(
+        extension=".ppt",
+        source_type="ppt",
+        content_types=frozenset({"application/vnd.ms-powerpoint"}),
+    ),
     ".txt": FileFormatSpec(
         extension=".txt",
         source_type="txt",
         content_types=frozenset({"text/plain"}),
+    ),
+    ".png": FileFormatSpec(
+        extension=".png",
+        source_type="image",
+        content_types=frozenset({"image/png"}),
+    ),
+    ".jpg": FileFormatSpec(
+        extension=".jpg",
+        source_type="image",
+        content_types=frozenset({"image/jpeg", "image/jpg"}),
+    ),
+    ".jpeg": FileFormatSpec(
+        extension=".jpeg",
+        source_type="image",
+        content_types=frozenset({"image/jpeg", "image/jpg"}),
     ),
     ".mp3": FileFormatSpec(
         extension=".mp3",
@@ -54,19 +84,24 @@ ALLOWED_FORMATS: dict[str, FileFormatSpec] = {
     ),
     ".mp4": FileFormatSpec(
         extension=".mp4",
-        source_type="audio",
+        source_type="video",
         content_types=frozenset({"video/mp4", "audio/mp4"}),
+    ),
+    ".mov": FileFormatSpec(
+        extension=".mov",
+        source_type="video",
+        content_types=frozenset({"video/quicktime"}),
     ),
     ".webm": FileFormatSpec(
         extension=".webm",
-        source_type="audio",
+        source_type="video",
         content_types=frozenset({"video/webm", "audio/webm"}),
     ),
 }
 
 
 def validate_upload_metadata(file: UploadFile) -> FileFormatSpec:
-    """Validate file extension and declared Content-Type against supported lecture formats."""
+    """Validate file extension and declared Content-Type against supported formats."""
     if not file.filename:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -80,7 +115,7 @@ def validate_upload_metadata(file: UploadFile) -> FileFormatSpec:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=(
                 "Unsupported file type. Allowed formats: "
-                "PDF, DOCX, TXT, MP3, WAV, M4A, MP4, WEBM."
+                "PDF, DOCX, TXT, PPTX, PPT, PNG, JPG, JPEG, MP3, WAV, M4A, MP4, MOV, WEBM."
             ),
         )
 
@@ -102,8 +137,14 @@ def _matches_magic_bytes(header: bytes, extension: str) -> bool:
     """Verify file header magic bytes match the expected format."""
     if extension == ".pdf":
         return header.lstrip().startswith(b"%PDF-")
-    if extension == ".docx":
+    if extension in {".docx", ".pptx"}:
         return header.startswith(b"PK\x03\x04")
+    if extension == ".ppt":
+        return header.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
+    if extension == ".png":
+        return header.startswith(b"\x89PNG\r\n\x1a\n")
+    if extension in {".jpg", ".jpeg"}:
+        return header.startswith(b"\xff\xd8\xff")
     if extension == ".txt":
         if b"\x00" in header:
             return False
@@ -111,7 +152,6 @@ def _matches_magic_bytes(header: bytes, extension: str) -> bool:
             header.decode("utf-8")
             return True
         except UnicodeDecodeError:
-            # Permit UTF-8 multi-byte boundary at end of first chunk, or latin-1 text.
             try:
                 header[:-4].decode("utf-8")
                 return True
@@ -125,6 +165,16 @@ def _matches_magic_bytes(header: bytes, extension: str) -> bool:
         return len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WAVE"
     if extension in {".m4a", ".mp4"}:
         return len(header) >= 12 and header[4:8] == b"ftyp"
+    if extension == ".mov":
+        return len(header) >= 12 and header[4:8] in {
+            b"ftyp",
+            b"moov",
+            b"mdat",
+            b"wide",
+            b"free",
+            b"skip",
+            b"pnot",
+        }
     if extension == ".webm":
         return header.startswith(b"\x1a\x45\xdf\xa3")
     return False
@@ -135,10 +185,10 @@ async def save_validated_upload(
     spec: FileFormatSpec,
     upload_dir: Path | None = None,
     max_size_bytes: int | None = None,
-) -> tuple[Path, str, int]:
-    """Stream an uploaded file to disk while enforcing magic-byte and size checks.
+) -> tuple[Path, str, int, str]:
+    """Stream an uploaded file to disk while validating magic bytes, size, and SHA-256.
 
-    Returns (absolute_path, relative_storage_path, byte_size).
+    Returns (absolute_path, relative_storage_path, byte_size, sha256_hex).
     """
     target_dir = (upload_dir or settings.upload_dir_path).resolve()
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -153,6 +203,7 @@ async def save_validated_upload(
 
     total_bytes = 0
     first_chunk_checked = False
+    hasher = hashlib.sha256()
 
     try:
         async with aiofiles.open(destination, "wb") as output:
@@ -176,6 +227,7 @@ async def save_validated_upload(
                         detail=f"File size must not exceed {settings.MAX_UPLOAD_SIZE_MB} MB.",
                     )
 
+                hasher.update(chunk)
                 await output.write(chunk)
 
         if total_bytes == 0:
@@ -188,7 +240,7 @@ async def save_validated_upload(
             destination.unlink()
         raise
 
-    return destination, unique_filename, total_bytes
+    return destination, unique_filename, total_bytes, hasher.hexdigest()
 
 
 def resolve_safe_stored_path(

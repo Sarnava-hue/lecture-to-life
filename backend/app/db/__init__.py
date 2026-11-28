@@ -17,20 +17,34 @@ class Base(DeclarativeBase):
 
 
 from app.models import (  # noqa: E402
+    Course,
     Document,
     Flashcard,
+    Folder,
     LectureChunk,
+    PasswordResetToken,
     Quiz,
     QuizAttempt,
     QuizQuestion,
     StudyActivityLog,
+    Subject,
+    Tag,
     TutorMessage,
     User,
+    UserSession,
+    document_tags,
 )
 
 __all__ = [
     "Base",
     "User",
+    "UserSession",
+    "PasswordResetToken",
+    "Subject",
+    "Course",
+    "Folder",
+    "Tag",
+    "document_tags",
     "Document",
     "LectureChunk",
     "Flashcard",

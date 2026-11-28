@@ -18,25 +18,26 @@ from fastapi import (
 )
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import settings
 from app.core.dependencies import get_current_user
 from app.db.dependencies import get_db
 from app.db.session import SessionLocal
 from app.models.document import Document
-from app.models.flashcard import Flashcard
-from app.models.quiz import Quiz
+from app.models.organization import Course, Folder, Subject, Tag
 from app.models.user import User
 from app.schemas.document import (
     ALLOWED_GENERATION_TARGETS,
     GenerationTarget,
     LectureResponse,
     LectureStatusResponse,
+    UpdateLectureRequest,
     UploadLectureResponse,
     document_to_lecture_response,
 )
+from app.services.analytics_service import get_lecture_counts
 from app.services.lecture_processor import process_lecture_background
 from app.utils.file_utils import (
     delete_stored_file,
@@ -77,6 +78,43 @@ def _parse_targets(raw_targets: str) -> list[str]:
     return parsed
 
 
+def _parse_tags_input(raw_tags: str) -> list[str]:
+    cleaned = raw_tags.strip()
+    if not cleaned:
+        return []
+    if cleaned.startswith("["):
+        try:
+            parsed = json.loads(cleaned)
+            if isinstance(parsed, list):
+                return [str(t).strip()[:64] for t in parsed if str(t).strip()]
+        except json.JSONDecodeError:
+            pass
+    return [part.strip()[:64] for part in cleaned.split(",") if part.strip()]
+
+
+def _resolve_user_tags(db: Session, user_id: int, tag_names: list[str]) -> list[Tag]:
+    resolved: list[Tag] = []
+    seen: set[str] = set()
+    for raw in tag_names:
+        name = raw.strip()[:64]
+        lowered = name.lower()
+        if not name or lowered in seen:
+            continue
+        seen.add(lowered)
+        tag = db.scalar(
+            select(Tag).where(
+                Tag.user_id == user_id,
+                func.lower(Tag.name) == lowered,
+            )
+        )
+        if tag is None:
+            tag = Tag(user_id=user_id, name=name)
+            db.add(tag)
+            db.flush()
+        resolved.append(tag)
+    return resolved
+
+
 def _get_owned_lecture_or_404(
     lecture_id: int,
     user_id: int,
@@ -84,7 +122,14 @@ def _get_owned_lecture_or_404(
 ) -> Document:
     """Fetch a lecture owned by user_id or raise 404."""
     document = db.scalar(
-        select(Document).where(
+        select(Document)
+        .options(
+            selectinload(Document.subject_rel),
+            selectinload(Document.course_rel),
+            selectinload(Document.folder_rel),
+            selectinload(Document.tags),
+        )
+        .where(
             Document.id == lecture_id,
             Document.user_id == user_id,
         )
@@ -97,24 +142,47 @@ def _get_owned_lecture_or_404(
     return document
 
 
-def get_lecture_counts(
-    db: Session, document_ids: list[int]
-) -> tuple[dict[int, int], dict[int, int]]:
-    """Fetch flashcard and quiz counts for a batch of lecture IDs in two queries."""
-    if not document_ids:
-        return {}, {}
+def _validate_owned_organization_refs(
+    db: Session,
+    user_id: int,
+    subject_id: int | None,
+    course_id: int | None,
+    folder_id: int | None,
+) -> tuple[Subject | None, Course | None, Folder | None]:
+    subject_obj = None
+    course_obj = None
+    folder_obj = None
 
-    fc_rows = db.execute(
-        select(Flashcard.document_id, func.count(Flashcard.id))
-        .where(Flashcard.document_id.in_(document_ids))
-        .group_by(Flashcard.document_id)
-    ).all()
-    quiz_rows = db.execute(
-        select(Quiz.document_id, func.count(Quiz.id))
-        .where(Quiz.document_id.in_(document_ids))
-        .group_by(Quiz.document_id)
-    ).all()
-    return dict(fc_rows), dict(quiz_rows)
+    if subject_id is not None:
+        subject_obj = db.scalar(
+            select(Subject).where(
+                Subject.id == subject_id, Subject.user_id == user_id
+            )
+        )
+        if subject_obj is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Subject not found."
+            )
+
+    if course_id is not None:
+        course_obj = db.scalar(
+            select(Course).where(Course.id == course_id, Course.user_id == user_id)
+        )
+        if course_obj is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Course not found."
+            )
+
+    if folder_id is not None:
+        folder_obj = db.scalar(
+            select(Folder).where(Folder.id == folder_id, Folder.user_id == user_id)
+        )
+        if folder_obj is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="Folder not found."
+            )
+
+    return subject_obj, course_obj, folder_obj
 
 
 @router.get("", response_model=list[LectureResponse])
@@ -123,12 +191,54 @@ def list_lectures(
     db: Annotated[Session, Depends(get_db)],
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    subject_id: int | None = Query(default=None, ge=1),
+    course_id: int | None = Query(default=None, ge=1),
+    folder_id: int | None = Query(default=None, ge=1),
+    tag: str | None = Query(default=None),
+    source_type: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
+    q: str | None = Query(default=None),
+    include_archived: bool = Query(default=False),
 ):
-    """List lectures belonging to the authenticated user, newest first."""
-    documents = db.scalars(
+    """List lectures belonging to the authenticated user with rich organization filters."""
+    stmt = (
         select(Document)
+        .options(
+            selectinload(Document.subject_rel),
+            selectinload(Document.course_rel),
+            selectinload(Document.folder_rel),
+            selectinload(Document.tags),
+        )
         .where(Document.user_id == current_user.id)
-        .order_by(Document.created_at.desc(), Document.id.desc())
+    )
+    if not include_archived:
+        stmt = stmt.where(Document.is_archived.is_(False))
+    if subject_id is not None:
+        stmt = stmt.where(Document.subject_id == subject_id)
+    if course_id is not None:
+        stmt = stmt.where(Document.course_id == course_id)
+    if folder_id is not None:
+        stmt = stmt.where(Document.folder_id == folder_id)
+    if source_type:
+        stmt = stmt.where(Document.source_type == source_type.strip().lower())
+    if status_filter:
+        stmt = stmt.where(Document.status == status_filter.strip().lower())
+    if tag:
+        cleaned_tag = tag.strip().lower()
+        stmt = stmt.join(Document.tags).where(func.lower(Tag.name) == cleaned_tag)
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                Document.title.ilike(like),
+                Document.subject.ilike(like),
+                Document.filename.ilike(like),
+                Document.summary.ilike(like),
+            )
+        )
+
+    documents = db.scalars(
+        stmt.order_by(Document.created_at.desc(), Document.id.desc())
         .offset(offset)
         .limit(limit)
     ).all()
@@ -160,38 +270,96 @@ async def upload_lecture(
     title: str = Form(default=""),
     subject: str = Form(default="General"),
     targets: str = Form(default='["summary","flashcards","quiz","conceptMap"]'),
+    subject_id: int | None = Form(default=None),
+    course_id: int | None = Form(default=None),
+    folder_id: int | None = Form(default=None),
+    tags: str = Form(default=""),
+    allow_duplicate: bool = Form(default=False),
 ):
-    """Upload a lecture document or recording and start background AI processing."""
+    """Upload a lecture material, detect duplicates, link organization metadata, and process."""
     spec = validate_upload_metadata(file)
     parsed_targets = _parse_targets(targets)
+    parsed_tag_names = _parse_tags_input(tags)
+
+    subject_obj, _course_obj, _folder_obj = _validate_owned_organization_refs(
+        db=db,
+        user_id=current_user.id,
+        subject_id=subject_id,
+        course_id=course_id,
+        folder_id=folder_id,
+    )
 
     upload_dir = getattr(
         request.app.state, "upload_dir", settings.upload_dir_path
     )
-    destination, storage_path, byte_size = await save_validated_upload(
+    destination, storage_path, byte_size, file_hash = await save_validated_upload(
         file=file,
         spec=spec,
         upload_dir=upload_dir,
     )
 
+    if not allow_duplicate:
+        duplicate = db.scalar(
+            select(Document).where(
+                Document.user_id == current_user.id,
+                Document.file_hash == file_hash,
+            )
+        )
+        if duplicate is not None:
+            if destination.exists():
+                destination.unlink()
+            safe_title = (
+                (duplicate.title or duplicate.filename)
+                .replace("\r", " ")
+                .replace("\n", " ")[:180]
+            )
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Duplicate material detected: '{safe_title}' already exists in your library.",
+                headers={
+                    "X-Duplicate-Lecture-Id": str(duplicate.id),
+                    "X-Duplicate-Lecture-Title": safe_title,
+                },
+            )
+
     original_filename = file.filename or f"lecture{spec.extension}"
     resolved_title = title.strip() or Path(original_filename).stem
-    resolved_subject = subject.strip() or "General"
+    resolved_subject = (
+        subject_obj.name
+        if subject_obj is not None
+        else (subject.strip() or "General")
+    )
+    resolved_subject_id = subject_obj.id if subject_obj is not None else None
+    if resolved_subject_id is None and resolved_subject:
+        matched_subject = db.scalar(
+            select(Subject).where(
+                Subject.user_id == current_user.id,
+                func.lower(Subject.name) == resolved_subject.lower(),
+            )
+        )
+        if matched_subject is not None:
+            resolved_subject_id = matched_subject.id
 
     document = Document(
         user_id=current_user.id,
         title=resolved_title[:255],
         subject=resolved_subject[:150],
+        subject_id=resolved_subject_id,
+        course_id=course_id,
+        folder_id=folder_id,
         filename=original_filename[:255],
         content_type=(file.content_type or "application/octet-stream")[:100],
         source_type=spec.source_type,
         duration="Processing...",
         file_size=byte_size,
+        file_hash=file_hash,
         storage_path=storage_path,
         status="processing",
         progress=10,
         targets=parsed_targets,
     )
+    if parsed_tag_names:
+        document.tags = _resolve_user_tags(db, current_user.id, parsed_tag_names)
 
     try:
         db.add(document)
@@ -236,6 +404,54 @@ def get_lecture(
     )
 
 
+@router.patch("/{lecture_id}", response_model=LectureResponse)
+def update_lecture(
+    lecture_id: int,
+    payload: UpdateLectureRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Update lecture title, subject, course, folder, tags, or archive status."""
+    document = _get_owned_lecture_or_404(lecture_id, current_user.id, db)
+    fields_set = payload.model_fields_set
+    subject_obj: Subject | None = None
+
+    if "subject_id" in fields_set or "course_id" in fields_set or "folder_id" in fields_set:
+        subject_obj, _course_obj, _folder_obj = _validate_owned_organization_refs(
+            db=db,
+            user_id=current_user.id,
+            subject_id=payload.subject_id if "subject_id" in fields_set else None,
+            course_id=payload.course_id if "course_id" in fields_set else None,
+            folder_id=payload.folder_id if "folder_id" in fields_set else None,
+        )
+        if "subject_id" in fields_set:
+            document.subject_id = payload.subject_id
+        if "course_id" in fields_set:
+            document.course_id = payload.course_id
+        if "folder_id" in fields_set:
+            document.folder_id = payload.folder_id
+
+    if payload.title is not None:
+        document.title = payload.title.strip()[:255]
+    if subject_obj is not None:
+        document.subject = subject_obj.name[:150]
+    elif payload.subject is not None:
+        document.subject = payload.subject.strip()[:150] or "General"
+    if payload.tags is not None:
+        document.tags = _resolve_user_tags(db, current_user.id, payload.tags)
+    if payload.is_archived is not None:
+        document.is_archived = payload.is_archived
+
+    db.commit()
+    document = _get_owned_lecture_or_404(lecture_id, current_user.id, db)
+    fc_counts, quiz_counts = get_lecture_counts(db, [document.id])
+    return document_to_lecture_response(
+        document,
+        flashcard_count=fc_counts.get(document.id, 0),
+        quiz_count=quiz_counts.get(document.id, 0),
+    )
+
+
 @router.get("/{lecture_id}/status", response_model=LectureStatusResponse)
 def get_lecture_status(
     lecture_id: int,
@@ -257,15 +473,9 @@ def get_lecture_status(
     )
 
 
-@router.get("/{lecture_id}/download")
-def download_lecture(
-    lecture_id: int,
-    request: Request,
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[Session, Depends(get_db)],
-):
-    """Download the original uploaded lecture file after verifying ownership."""
-    document = _get_owned_lecture_or_404(lecture_id, current_user.id, db)
+def _resolve_stored_file_or_404(
+    document: Document, request: Request
+) -> Path:
     upload_dir = getattr(
         request.app.state, "upload_dir", settings.upload_dir_path
     )
@@ -277,11 +487,45 @@ def download_lecture(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Stored lecture file is missing.",
         )
+    return file_path
+
+
+@router.get("/{lecture_id}/download")
+def download_lecture(
+    lecture_id: int,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Download the original uploaded lecture file after verifying ownership."""
+    document = _get_owned_lecture_or_404(lecture_id, current_user.id, db)
+    file_path = _resolve_stored_file_or_404(document, request)
 
     return FileResponse(
         path=str(file_path),
         media_type=document.content_type or "application/octet-stream",
         filename=document.filename,
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
+
+
+@router.get("/{lecture_id}/preview")
+def preview_lecture_file(
+    lecture_id: int,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Serve an inline preview stream of an owned uploaded file safely."""
+    document = _get_owned_lecture_or_404(lecture_id, current_user.id, db)
+    file_path = _resolve_stored_file_or_404(document, request)
+
+    return FileResponse(
+        path=str(file_path),
+        media_type=document.content_type or "application/octet-stream",
+        content_disposition_type="inline",
+        filename=document.filename,
+        headers={"X-Content-Type-Options": "nosniff"},
     )
 
 

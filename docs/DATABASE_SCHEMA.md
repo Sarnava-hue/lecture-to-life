@@ -27,8 +27,14 @@ erDiagram
 
 | Table | Purpose | Key Columns |
 | :--- | :--- | :--- |
-| `users` | Registered accounts | `id`, `name`, `email` (unique), `password_hash`, `is_active`, `created_at` |
-| `documents` | Uploaded lectures & generated summary/concept map | `id`, `user_id`, `title`, `subject`, `filename`, `content_type`, `source_type`, `duration`, `file_size`, `storage_path`, `status`, `progress`, `error_message`, `targets` (`JSONB`), `extracted_text`, `summary`, `key_takeaways` (`JSONB`), `segments` (`JSONB`), `concept_nodes` (`JSONB`), `concept_edges` (`JSONB`), `created_at`, `updated_at` |
+| `users` | Registered accounts & study preferences | `id`, `name`, `email` (unique), `password_hash`, `is_active`, `field_of_study`, `bio`, `daily_cards_goal`, `daily_study_minutes_goal`, `preferred_quiz_difficulty`, `preferred_explanation_level`, `created_at`, `updated_at` |
+| `user_sessions` | Active refresh & JTI-revocation sessions | `id`, `user_id`, `session_token_id`, `refresh_token_hash`, `user_agent`, `ip_address`, `expires_at`, `last_active_at`, `revoked_at`, `created_at` |
+| `password_reset_tokens` | One-time hashed password reset tokens | `id`, `user_id`, `token_hash`, `expires_at`, `used_at`, `created_at` |
+| `subjects` | Academic subjects | `id`, `user_id`, `name`, `color`, `description`, `created_at`, `updated_at` |
+| `courses` | Courses linked to subjects | `id`, `user_id`, `subject_id`, `code`, `title`, `instructor`, `term`, `created_at`, `updated_at` |
+| `folders` | Hierarchical material folders | `id`, `user_id`, `parent_id`, `subject_id`, `name`, `created_at` |
+| `tags` & `document_tags` | User-scoped material tags | `id`, `user_id`, `name`, `color` + `document_id`, `tag_id` |
+| `documents` | Uploaded lectures & generated summary/concept map | `id`, `user_id`, `subject_id`, `course_id`, `folder_id`, `title`, `subject`, `filename`, `content_type`, `source_type`, `duration`, `file_size`, `file_hash`, `is_archived`, `storage_path`, `status`, `progress`, `error_message`, `targets`, `extracted_text`, `summary`, `key_takeaways` (`JSONB`), `segments` (`JSONB`), `concept_nodes` (`JSONB`), `concept_edges` (`JSONB`), `created_at`, `updated_at` |
 | `lecture_chunks` | RAG chunks & embedding vectors | `id`, `document_id`, `user_id`, `chunk_index`, `segment_id`, `label`, `reference`, `text`, `embedding` (`JSONB`) |
 | `flashcards` | Active-recall cards & SM-2 state | `id`, `user_id`, `document_id`, `front`, `back`, `hint`, `mastery`, `ease_factor`, `interval_days`, `repetitions`, `next_review_at`, `next_review_label` |
 | `quizzes` | Generated practice quizzes | `id`, `user_id`, `document_id`, `title`, `difficulty`, `estimated_minutes` |
@@ -46,3 +52,5 @@ erDiagram
 5. `541c20a9303c` — Add `storage_path` column to `documents`
 6. `9c2e4f1a8b7d` — Align `documents` & `users` schema with v1 lecture contracts & add `ix_documents_user_id`
 7. `4f8a9d2c1b0e` — Create `lecture_chunks`, `flashcards`, `quizzes`, `quiz_questions`, `quiz_attempts`, `tutor_messages`, and `study_activity_logs`
+8. `7b3e1a9d4c2f` — Add `users` profile/preference columns plus `user_sessions` and `password_reset_tokens`
+9. `a1f4c8d2e9b0` — Add `subjects`, `courses`, `folders`, `tags`, `document_tags`, and `documents` organization/dedup columns

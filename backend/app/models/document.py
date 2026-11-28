@@ -1,11 +1,12 @@
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text, func
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
+from app.models.organization import document_tags
 
 JSONVariant = JSON().with_variant(JSONB(), "postgresql")
 
@@ -35,6 +36,39 @@ class Document(Base):
         nullable=False,
         default="General",
         server_default="General",
+    )
+
+    subject_id: Mapped[int | None] = mapped_column(
+        ForeignKey("subjects.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
+    course_id: Mapped[int | None] = mapped_column(
+        ForeignKey("courses.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
+    folder_id: Mapped[int | None] = mapped_column(
+        ForeignKey("folders.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
+    file_hash: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+        default="",
+        server_default="",
+        index=True,
+    )
+
+    is_archived: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="false",
     )
 
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -146,6 +180,23 @@ class Document(Base):
 
     user = relationship(
         "User",
+        back_populates="documents",
+    )
+    subject_rel = relationship(
+        "Subject",
+        back_populates="documents",
+    )
+    course_rel = relationship(
+        "Course",
+        back_populates="documents",
+    )
+    folder_rel = relationship(
+        "Folder",
+        back_populates="documents",
+    )
+    tags = relationship(
+        "Tag",
+        secondary=document_tags,
         back_populates="documents",
     )
     chunks = relationship(

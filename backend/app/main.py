@@ -8,8 +8,10 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.api.auth import router as auth_router
+from app.api.dashboard import router as dashboard_router
 from app.api.flashcards import router as flashcards_router
 from app.api.lectures import router as lectures_router
+from app.api.organization import router as organization_router
 from app.api.progress import router as progress_router
 from app.api.quizzes import router as quizzes_router
 from app.api.tutor import router as tutor_router
@@ -33,9 +35,16 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=[
+        "Content-Disposition",
+        "X-Duplicate-Lecture-Id",
+        "X-Duplicate-Lecture-Title",
+    ],
 )
 
 app.include_router(auth_router)
+app.include_router(dashboard_router)
+app.include_router(organization_router)
 app.include_router(lectures_router)
 app.include_router(flashcards_router)
 app.include_router(quizzes_router)

@@ -3,14 +3,18 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  LayoutDashboard,
   BookOpen,
-  Layers,
+  CalendarDays,
   ClipboardList,
-  MessageCircle,
-  TrendingUp,
-  Settings,
+  FolderKanban,
   GraduationCap,
+  Layers,
+  LayoutDashboard,
+  MessageCircle,
+  Network,
+  NotebookPen,
+  Settings,
+  TrendingUp,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -22,36 +26,76 @@ interface NavItem {
   icon: LucideIcon;
 }
 
-const navigation: NavItem[] = [
+interface NavGroup {
+  label: string;
+  items: NavItem[];
+}
+
+const navGroups: NavGroup[] = [
   {
-    name: "Dashboard",
-    href: "/dashboard",
-    icon: LayoutDashboard,
+    label: "Workspace",
+    items: [
+      {
+        name: "Dashboard",
+        href: "/dashboard",
+        icon: LayoutDashboard,
+      },
+      {
+        name: "My Lectures",
+        href: "/lectures",
+        icon: BookOpen,
+      },
+      {
+        name: "Study Materials",
+        href: "/materials",
+        icon: FolderKanban,
+      },
+    ],
   },
   {
-    name: "Lectures",
-    href: "/lectures",
-    icon: BookOpen,
+    label: "Learning Studio",
+    items: [
+      {
+        name: "AI Notes",
+        href: "/notes",
+        icon: NotebookPen,
+      },
+      {
+        name: "Flashcards",
+        href: "/flashcards",
+        icon: Layers,
+      },
+      {
+        name: "Quizzes",
+        href: "/quizzes",
+        icon: ClipboardList,
+      },
+      {
+        name: "AI Tutor",
+        href: "/tutor",
+        icon: MessageCircle,
+      },
+      {
+        name: "Mind Maps",
+        href: "/mind-maps",
+        icon: Network,
+      },
+    ],
   },
   {
-    name: "Flashcards",
-    href: "/flashcards",
-    icon: Layers,
-  },
-  {
-    name: "Quizzes",
-    href: "/quizzes",
-    icon: ClipboardList,
-  },
-  {
-    name: "AI Tutor",
-    href: "/tutor",
-    icon: MessageCircle,
-  },
-  {
-    name: "Progress",
-    href: "/progress",
-    icon: TrendingUp,
+    label: "Planning & Insights",
+    items: [
+      {
+        name: "Study Planner",
+        href: "/planner",
+        icon: CalendarDays,
+      },
+      {
+        name: "Progress & Analytics",
+        href: "/progress",
+        icon: TrendingUp,
+      },
+    ],
   },
 ];
 
@@ -63,6 +107,9 @@ export default function Sidebar({ onClose }: SidebarProps) {
   const pathname = usePathname();
 
   function isRouteActive(href: string): boolean {
+    if (href === "/lectures") {
+      return pathname === "/lectures" || pathname.startsWith("/lectures/");
+    }
     return pathname === href || pathname.startsWith(`${href}/`);
   }
 
@@ -82,11 +129,11 @@ export default function Sidebar({ onClose }: SidebarProps) {
           </div>
 
           <div>
-            <span className="block text-base font-bold tracking-tight text-sidebar-foreground">
+            <span className="block text-sm font-bold tracking-tight text-sidebar-foreground">
               Lecture to Life
             </span>
-            <span className="block text-xs text-muted-foreground">
-              AI learning workspace
+            <span className="block text-[11px] text-muted-foreground">
+              AI learning companion
             </span>
           </div>
         </Link>
@@ -105,42 +152,49 @@ export default function Sidebar({ onClose }: SidebarProps) {
         )}
       </div>
 
-      <nav aria-label="Workspace routes" className="flex-1 space-y-1.5 overflow-y-auto p-4">
-        {navigation.map((item) => {
-          const Icon = item.icon;
-          const isActive = isRouteActive(item.href);
+      <nav aria-label="Workspace routes" className="flex-1 space-y-5 overflow-y-auto px-3.5 py-4">
+        {navGroups.map((group) => (
+          <div key={group.label} className="space-y-1">
+            <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/80">
+              {group.label}
+            </p>
+            {group.items.map((item) => {
+              const Icon = item.icon;
+              const isActive = isRouteActive(item.href);
 
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              onClick={onClose}
-              aria-current={isActive ? "page" : undefined}
-              className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
-                isActive
-                  ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
-              }`}
-            >
-              <Icon size={19} />
-              {item.name}
-            </Link>
-          );
-        })}
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  onClick={onClose}
+                  aria-current={isActive ? "page" : undefined}
+                  className={`flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition ${
+                    isActive
+                      ? "bg-sidebar-accent text-sidebar-accent-foreground shadow-2xs"
+                      : "text-muted-foreground hover:bg-muted/80 hover:text-foreground"
+                  }`}
+                >
+                  <Icon size={17} className={isActive ? "text-primary" : ""} />
+                  <span className="truncate">{item.name}</span>
+                </Link>
+              );
+            })}
+          </div>
+        ))}
       </nav>
 
-      <div className="border-t border-sidebar-border p-4">
+      <div className="border-t border-sidebar-border p-3.5">
         <Link
           href="/settings"
           onClick={onClose}
           aria-current={isRouteActive("/settings") ? "page" : undefined}
-          className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
+          className={`flex items-center gap-3 rounded-xl px-3 py-2 text-sm font-medium transition ${
             isRouteActive("/settings")
-              ? "bg-sidebar-accent text-sidebar-accent-foreground"
-              : "text-muted-foreground hover:bg-muted hover:text-foreground"
+              ? "bg-sidebar-accent text-sidebar-accent-foreground shadow-2xs"
+              : "text-muted-foreground hover:bg-muted/80 hover:text-foreground"
           }`}
         >
-          <Settings size={19} />
+          <Settings size={17} className={isRouteActive("/settings") ? "text-primary" : ""} />
           Settings
         </Link>
       </div>

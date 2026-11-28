@@ -1,0 +1,181 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { AlertCircle, ArrowRight, Network, Upload } from "lucide-react";
+import ConceptMap from "@/components/lectures/ConceptMap";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { extractApiErrorMessage } from "@/lib/api-client";
+import { fetchLectures } from "@/lib/services/study-service";
+import type { Lecture } from "@/types/study";
+
+export default function MindMapsPage() {
+  const [lectures, setLectures] = useState<Lecture[]>([]);
+  const [selectedId, setSelectedId] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchLectures()
+      .then((data) => {
+        if (cancelled) {
+          return;
+        }
+        setLectures(data);
+        const urlLectureId =
+          typeof window !== "undefined"
+            ? new URLSearchParams(window.location.search).get("lectureId")
+            : null;
+        const initial =
+          (urlLectureId && data.find((l) => l.id === urlLectureId)?.id) ||
+          data.find((l) => l.conceptNodes.length > 0)?.id ||
+          data[0]?.id ||
+          "";
+        setSelectedId(initial);
+        setError("");
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(extractApiErrorMessage(err).message);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const activeLecture = useMemo(
+    () => lectures.find((l) => l.id === selectedId) ?? lectures[0] ?? null,
+    [lectures, selectedId]
+  );
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-3xl font-bold text-foreground">Mind Maps</h1>
+          <p className="mt-1.5 text-muted-foreground">
+            Explore interactive concept hierarchies and topic relationships generated from your lectures.
+          </p>
+        </div>
+
+        <Button
+          render={<Link href="/lectures/upload" />}
+          nativeButton={false}
+          className="h-10 rounded-xl px-4 text-sm font-semibold"
+        >
+          <Upload size={16} />
+          Generate New Map
+        </Button>
+      </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+        >
+          <AlertCircle size={16} />
+          {error}
+        </div>
+      )}
+
+      {loading ? (
+        <Skeleton className="h-[520px] w-full rounded-2xl" />
+      ) : lectures.length === 0 ? (
+        <Card className="rounded-2xl py-12 text-center shadow-sm">
+          <CardContent className="space-y-3 px-6">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <Network size={22} />
+            </div>
+            <h2 className="text-lg font-semibold text-foreground">
+              No mind maps generated yet
+            </h2>
+            <p className="mx-auto max-w-md text-sm text-muted-foreground">
+              Upload a lecture with Concept Map enabled to inspect visual knowledge graphs here.
+            </p>
+            <Button
+              render={<Link href="/lectures/upload" />}
+              nativeButton={false}
+              size="sm"
+            >
+              <Upload size={15} />
+              Upload Lecture
+            </Button>
+          </CardContent>
+        </Card>
+      ) : (
+        <Card className="rounded-2xl py-5 shadow-sm">
+          <CardHeader className="flex flex-col gap-4 px-5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <CardTitle className="text-lg font-semibold">
+                  {activeLecture?.title}
+                </CardTitle>
+                {activeLecture && (
+                  <Badge variant="secondary">
+                    {activeLecture.conceptNodes.length} nodes ·{" "}
+                    {activeLecture.conceptEdges.length} links
+                  </Badge>
+                )}
+              </div>
+              <CardDescription className="mt-1">
+                Drag nodes, scroll to zoom, and pan across connected concepts.
+              </CardDescription>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Select lecture mind map"
+                value={activeLecture?.id ?? ""}
+                onChange={(event) => setSelectedId(event.target.value)}
+                className="h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring"
+              >
+                {lectures.map((lecture) => (
+                  <option key={lecture.id} value={lecture.id}>
+                    {lecture.title}
+                  </option>
+                ))}
+              </select>
+
+              {activeLecture && (
+                <Button
+                  render={<Link href={`/lectures/${activeLecture.id}`} />}
+                  nativeButton={false}
+                  variant="outline"
+                  size="sm"
+                >
+                  Open Lecture
+                  <ArrowRight size={14} />
+                </Button>
+              )}
+            </div>
+          </CardHeader>
+
+          <CardContent className="px-5">
+            <ConceptMap
+              nodesData={activeLecture?.conceptNodes ?? []}
+              edgesData={activeLecture?.conceptEdges ?? []}
+              heightClassName="h-[520px]"
+            />
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}

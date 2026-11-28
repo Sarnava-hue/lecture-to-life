@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -12,9 +13,12 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   Bell,
   BookOpen,
   Check,
+  Layers,
+  Loader2,
   LogIn,
   LogOut,
   Menu,
@@ -45,21 +49,23 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { isMockModeEnabled } from "@/lib/api-client";
+import { getAccessToken, isMockModeEnabled } from "@/lib/api-client";
 import { recentLectures } from "@/lib/mock-lectures";
 import {
   fetchCurrentUser,
+  fetchDashboardSummary,
   fetchLectures,
   logoutUser,
 } from "@/lib/services/study-service";
 import type { UserProfile } from "@/types/api";
+import type { Lecture } from "@/types/study";
 
 interface NotificationItem {
   id: string;
   title: string;
   detail: string;
   href: string;
-  unread: boolean;
+  kind: "due" | "processing" | "failed";
 }
 
 interface SearchResultItem {
@@ -76,36 +82,19 @@ interface SearchLectureItem {
   duration: string;
 }
 
-const initialNotifications: NotificationItem[] = [
-  {
-    id: "n1",
-    title: "Flashcards ready",
-    detail: "Review spaced-repetition cards from your lectures",
-    href: "/flashcards",
-    unread: true,
-  },
-  {
-    id: "n2",
-    title: "Practice quizzes",
-    detail: "Test your comprehension with instant explanations",
-    href: "/quizzes",
-    unread: true,
-  },
-  {
-    id: "n3",
-    title: "AI Tutor ready",
-    detail: "Ask cited questions across your uploaded lectures",
-    href: "/tutor",
-    unread: false,
-  },
-];
-
 const quickJumpLinks = [
+  { label: "Dashboard overview", href: "/dashboard", category: "Workspace" },
+  { label: "My Lectures", href: "/lectures", category: "Workspace" },
   { label: "Upload a new lecture", href: "/lectures/upload", category: "Action" },
+  { label: "Study Materials library", href: "/materials", category: "Workspace" },
+  { label: "AI Study Notes", href: "/notes", category: "Study" },
   { label: "Review flashcards", href: "/flashcards", category: "Study" },
   { label: "Take a quiz", href: "/quizzes", category: "Study" },
   { label: "Ask AI Tutor", href: "/tutor", category: "Study" },
-  { label: "View learning progress", href: "/progress", category: "Analytics" },
+  { label: "Explore Mind Maps", href: "/mind-maps", category: "Study" },
+  { label: "Study Planner", href: "/planner", category: "Planning" },
+  { label: "Progress & Analytics", href: "/progress", category: "Analytics" },
+  { label: "Workspace Settings", href: "/settings", category: "Account" },
 ];
 
 function getInitials(name: string): string {
@@ -117,6 +106,45 @@ function getInitials(name: string): string {
     return parts[0].slice(0, 2).toUpperCase();
   }
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function buildLiveNotifications(
+  lectures: Lecture[],
+  flashcardsDue: number
+): NotificationItem[] {
+  const items: NotificationItem[] = [];
+
+  if (flashcardsDue > 0) {
+    items.push({
+      id: "due-cards",
+      title: `${flashcardsDue} flashcard${flashcardsDue === 1 ? "" : "s"} due`,
+      detail: "Open Flashcards to review due spaced-repetition cards",
+      href: "/flashcards",
+      kind: "due",
+    });
+  }
+
+  for (const lecture of lectures) {
+    if (lecture.status === "processing") {
+      items.push({
+        id: `proc-${lecture.id}`,
+        title: `Processing: ${lecture.title}`,
+        detail: "Extracting content and generating study resources",
+        href: `/lectures/${lecture.id}`,
+        kind: "processing",
+      });
+    } else if (lecture.status === "failed") {
+      items.push({
+        id: `fail-${lecture.id}`,
+        title: `Processing failed: ${lecture.title}`,
+        detail: lecture.errorMessage || "Open Materials to inspect or reprocess",
+        href: "/materials",
+        kind: "failed",
+      });
+    }
+  }
+
+  return items.slice(0, 6);
 }
 
 function SearchResultsList({
@@ -196,8 +224,8 @@ export default function Navbar({ onOpenMobileNav }: NavbarProps) {
   const [query, setQuery] = useState("");
   const [searchDropdownOpen, setSearchDropdownOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
-  const [notifications, setNotifications] =
-    useState<NotificationItem[]>(initialNotifications);
+  const [dismissedIds, setDismissedIds] = useState<Record<string, boolean>>({});
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [searchableLectures, setSearchableLectures] = useState<SearchLectureItem[]>(
     () => (mockMode ? recentLectures : [])
   );
@@ -209,30 +237,54 @@ export default function Navbar({ onOpenMobileNav }: NavbarProps) {
     getThemeServerSnapshot
   );
 
-  useEffect(() => {
+  const loadHeaderContext = useCallback(() => {
     if (mockMode) {
       return;
     }
+    if (!getAccessToken()) {
+      void Promise.resolve().then(() => {
+        setCurrentUser(null);
+        setSearchableLectures([]);
+        setNotifications([]);
+      });
+      return;
+    }
 
-    let cancelled = false;
-    void Promise.allSettled([fetchLectures(), fetchCurrentUser()]).then(
-      ([lecturesRes, userRes]) => {
-        if (cancelled) {
-          return;
-        }
-        if (lecturesRes.status === "fulfilled") {
-          setSearchableLectures(lecturesRes.value);
-        }
-        if (userRes.status === "fulfilled") {
-          setCurrentUser(userRes.value);
-        }
+    void Promise.allSettled([
+      fetchLectures(),
+      fetchCurrentUser(),
+      fetchDashboardSummary(),
+    ]).then(([lecturesRes, userRes, dashboardRes]) => {
+      const loadedLectures =
+        lecturesRes.status === "fulfilled" ? lecturesRes.value : [];
+      if (lecturesRes.status === "fulfilled") {
+        setSearchableLectures(loadedLectures);
       }
-    );
-
-    return () => {
-      cancelled = true;
-    };
+      if (userRes.status === "fulfilled") {
+        setCurrentUser(userRes.value);
+      }
+      const dueCount =
+        dashboardRes.status === "fulfilled"
+          ? dashboardRes.value.flashcardsDue
+          : 0;
+      setNotifications(buildLiveNotifications(loadedLectures, dueCount));
+    });
   }, [mockMode]);
+
+  useEffect(() => {
+    loadHeaderContext();
+
+    function handleSync() {
+      loadHeaderContext();
+    }
+
+    window.addEventListener("auth:updated", handleSync);
+    window.addEventListener("lectures:updated", handleSync);
+    return () => {
+      window.removeEventListener("auth:updated", handleSync);
+      window.removeEventListener("lectures:updated", handleSync);
+    };
+  }, [loadHeaderContext]);
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -298,10 +350,10 @@ export default function Navbar({ onOpenMobileNav }: NavbarProps) {
         category: item.category,
       }));
 
-    return [...matchedLectures, ...matchedQuickLinks].slice(0, 6);
+    return [...matchedLectures, ...matchedQuickLinks].slice(0, 7);
   }, [query, searchableLectures]);
 
-  const unreadCount = notifications.filter((item) => item.unread).length;
+  const unreadCount = notifications.filter((item) => !dismissedIds[item.id]).length;
 
   function toggleTheme() {
     const nextIsDark = !document.documentElement.classList.contains("dark");
@@ -315,7 +367,11 @@ export default function Navbar({ onOpenMobileNav }: NavbarProps) {
   }
 
   function markAllRead() {
-    setNotifications((prev) => prev.map((item) => ({ ...item, unread: false })));
+    const next: Record<string, boolean> = {};
+    for (const item of notifications) {
+      next[item.id] = true;
+    }
+    setDismissedIds((prev) => ({ ...prev, ...next }));
   }
 
   function navigateToResult(href: string) {
@@ -336,13 +392,17 @@ export default function Navbar({ onOpenMobileNav }: NavbarProps) {
     setQuery(event.target.value);
   }
 
-  function handleSignOut() {
-    logoutUser();
+  async function handleSignOut() {
+    await logoutUser();
     setCurrentUser(null);
     router.push("/login");
   }
 
-  const avatarInitials = currentUser ? getInitials(currentUser.name) : "AD";
+  const avatarInitials = currentUser
+    ? getInitials(currentUser.name || currentUser.email)
+    : mockMode
+      ? "AD"
+      : "U";
 
   return (
     <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-border bg-card/95 px-4 backdrop-blur-xs md:px-6">
@@ -405,6 +465,16 @@ export default function Navbar({ onOpenMobileNav }: NavbarProps) {
 
       <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
         <Button
+          render={<Link href="/lectures/upload" />}
+          nativeButton={false}
+          size="sm"
+          className="hidden rounded-lg sm:inline-flex"
+        >
+          <Upload size={14} />
+          Upload
+        </Button>
+
+        <Button
           type="button"
           variant="ghost"
           size="icon"
@@ -446,7 +516,7 @@ export default function Navbar({ onOpenMobileNav }: NavbarProps) {
           <DropdownMenuContent align="end" className="w-80">
             <div className="flex items-center justify-between px-2 py-1.5">
               <DropdownMenuLabel className="p-0 text-xs font-semibold text-foreground">
-                Notifications
+                Study Alerts
               </DropdownMenuLabel>
               {unreadCount > 0 && (
                 <button
@@ -462,32 +532,48 @@ export default function Navbar({ onOpenMobileNav }: NavbarProps) {
 
             <DropdownMenuSeparator />
 
-            <DropdownMenuGroup>
-              {notifications.map((item) => (
-                <DropdownMenuItem
-                  key={item.id}
-                  onClick={() => {
-                    setNotifications((prev) =>
-                      prev.map((n) => (n.id === item.id ? { ...n, unread: false } : n))
-                    );
-                    router.push(item.href);
-                  }}
-                  className="flex flex-col items-start gap-0.5 py-2"
-                >
-                  <div className="flex w-full items-center justify-between gap-2">
-                    <span className="font-medium text-foreground">
-                      {item.title}
-                    </span>
-                    {item.unread && (
-                      <span className="h-2 w-2 shrink-0 rounded-full bg-primary" />
-                    )}
-                  </div>
-                  <span className="text-xs text-muted-foreground">
-                    {item.detail}
-                  </span>
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuGroup>
+            {notifications.length === 0 ? (
+              <div className="px-3 py-5 text-center text-xs text-muted-foreground">
+                You&apos;re all caught up — no pending study alerts.
+              </div>
+            ) : (
+              <DropdownMenuGroup>
+                {notifications.map((item) => {
+                  const isUnread = !dismissedIds[item.id];
+                  return (
+                    <DropdownMenuItem
+                      key={item.id}
+                      onClick={() => {
+                        setDismissedIds((prev) => ({ ...prev, [item.id]: true }));
+                        router.push(item.href);
+                      }}
+                      className="flex flex-col items-start gap-0.5 py-2"
+                    >
+                      <div className="flex w-full items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5 font-medium text-foreground">
+                          {item.kind === "due" && (
+                            <Layers size={13} className="text-primary" />
+                          )}
+                          {item.kind === "processing" && (
+                            <Loader2 size={13} className="animate-spin text-primary" />
+                          )}
+                          {item.kind === "failed" && (
+                            <AlertTriangle size={13} className="text-destructive" />
+                          )}
+                          {item.title}
+                        </span>
+                        {isUnread && (
+                          <span className="h-2 w-2 shrink-0 rounded-full bg-primary" />
+                        )}
+                      </div>
+                      <span className="line-clamp-2 text-xs text-muted-foreground">
+                        {item.detail}
+                      </span>
+                    </DropdownMenuItem>
+                  );
+                })}
+              </DropdownMenuGroup>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
 
@@ -517,7 +603,7 @@ export default function Navbar({ onOpenMobileNav }: NavbarProps) {
                 </p>
                 <p className="truncate text-xs text-muted-foreground">
                   {currentUser?.email ||
-                    (mockMode ? "Local preview profile" : "Not signed in")}
+                    (mockMode ? "Local preview profile" : "Signed in")}
                 </p>
               </DropdownMenuLabel>
             </DropdownMenuGroup>

@@ -21,3 +21,22 @@
 - Keep **`member2-frontend`'s** `frontend/` directory and `.github/workflows/frontend-ci.yml`.
 - Merge `.gitignore` cleanly to retain both Python/storage and Next.js ignore rules.
 - Set `NEXT_PUBLIC_USE_MOCK_DATA=false` in `frontend/.env.local` to connect the live UI to `http://localhost:8000`.
+
+## Phase 2 — Frontend Foundation, Navigation & Live Dashboard
+
+- Added `backend/app/services/analytics_service.py` and `GET /api/v1/dashboard` (`backend/app/api/dashboard.py`) computing real database-backed KPIs, streak days, due flashcards, recently studied topics, continue-learning state, upcoming revisions, and personalized recommendations.
+- Fixed `GET /api/v1/progress` so `totalLectures` reports the true user lecture count instead of capping at 5 (`recentLectures`).
+- Hardened `frontend/lib/api-client.ts` (`isMockModeEnabled()` only enabled automatically under Vitest or explicit `"true"`, plus `auth:unauthorized` redirect handling and authenticated `downloadLectureFile` / `reprocessLecture` helpers).
+- Built the commercial SaaS landing page (`/`), updated `Sidebar` and `Navbar` across all 11 workspace routes (`/dashboard`, `/lectures`, `/materials`, `/notes`, `/flashcards`, `/quizzes`, `/tutor`, `/mind-maps`, `/planner`, `/progress`, `/settings`), upgraded dark-mode rendering on `ConceptMap`, and built the live DB-backed Dashboard.
+
+## Phase 3 — Complete Authentication, Session Management & Real Settings
+
+- Added `user_sessions` (JTI + hashed refresh token rotation and immediate revocation) and `password_reset_tokens` tables plus profile/study-preference columns on `users` via Alembic revision `7b3e1a9d4c2f`.
+- Implemented `/api/v1/auth/refresh`, `/logout`, `/logout-all`, `/sessions`, `/sessions/{id}`, `PATCH /profile`, `/change-password`, `/forgot-password`, and `/reset-password` with strict user isolation and auth rate limiting.
+- Wired transparent single-flight token refresh in `frontend/lib/api-client.ts`, built `/forgot-password` and `/reset-password` pages, and upgraded `SettingsPanel.tsx` to persist profile & study preferences, password updates, and active session management.
+
+## Phase 4 — Multimodal Material Upload, Organization & Preview
+
+- Added `subjects`, `courses`, `folders`, `tags`, `document_tags`, and `documents.file_hash` / `is_archived` via Alembic revision `a1f4c8d2e9b0`.
+- Expanded magic-byte upload validation and extraction across all 14 formats (`PDF`, `DOCX`, `TXT`, `PPTX`, `PPT`, `PNG`, `JPG`, `JPEG`, `MP3`, `WAV`, `M4A`, `MP4`, `MOV`, `WEBM`), added SHA-256 per-user duplicate detection (`409` with override option), `PATCH /api/v1/lectures/{id}`, `/preview` inline stream, and CRUD APIs for `/subjects`, `/courses`, `/folders`, and `/tags`.
+- Upgraded `LectureUploader.tsx` to a multi-file queue with per-file progress and duplicate resolution, built `MaterialPreviewDialog.tsx`, and upgraded `/materials` and `/lectures` with organization controls and filters.

@@ -1,12 +1,20 @@
 from app.models.document import Document
 from app.models.flashcard import Flashcard
 from app.models.lecture_chunk import LectureChunk
+from app.models.organization import Course, Folder, Subject, Tag, document_tags
 from app.models.quiz import Quiz, QuizAttempt, QuizQuestion
 from app.models.tutor import StudyActivityLog, TutorMessage
-from app.models.user import User
+from app.models.user import PasswordResetToken, User, UserSession
 
 __all__ = [
     "User",
+    "UserSession",
+    "PasswordResetToken",
+    "Subject",
+    "Course",
+    "Folder",
+    "Tag",
+    "document_tags",
     "Document",
     "LectureChunk",
     "Flashcard",
