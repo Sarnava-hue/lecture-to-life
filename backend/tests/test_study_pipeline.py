@@ -283,3 +283,54 @@ def test_gemini_model_fallback_retries_secondary_model() -> None:
     )
     assert "Fallback model answered cleanly" in answer
     assert attempted == ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+
+
+def test_user_study_preferences_propagate_to_generated_quiz_and_tutor(
+    client: TestClient,
+    auth_headers: dict[str, str],
+) -> None:
+    patch_res = client.patch(
+        "/api/v1/auth/profile",
+        headers=auth_headers,
+        json={
+            "preferredQuizDifficulty": "Hard",
+            "preferredExplanationLevel": "University Exam",
+            "dailyCardsGoal": 40,
+            "dailyStudyMinutesGoal": 90,
+        },
+    )
+    assert patch_res.status_code == 200
+
+    res = client.post(
+        "/api/v1/lectures/upload",
+        headers=auth_headers,
+        files={
+            "file": (
+                "algorithms.txt",
+                (
+                    b"Dynamic programming solves overlapping subproblems with optimal substructure.\n\n"
+                    b"Memoization caches intermediate recursion states to reduce exponential complexity."
+                ),
+                "text/plain",
+            )
+        },
+        data={
+            "title": "Dynamic Programming",
+            "subject": "Algorithms",
+            "targets": '["summary","quiz"]',
+        },
+    )
+    assert res.status_code == 201
+    lecture_id = res.json()["lecture_id"]
+
+    quizzes = client.get(
+        "/api/v1/quizzes",
+        headers=auth_headers,
+        params={"lecture_id": lecture_id},
+    ).json()
+    assert len(quizzes) == 1
+    assert quizzes[0]["difficulty"] == "Hard"
+
+    dash = client.get("/api/v1/dashboard", headers=auth_headers).json()
+    assert dash["dailyCardsGoal"] == 40
+    assert dash["dailyStudyMinutesGoal"] == 90

@@ -130,8 +130,31 @@ def test_quizzes_tutor_and_progress_analytics(
     assert len(quizzes) == 1
     quiz = quizzes[0]
     assert len(quiz["questions"]) >= 1
+    # Exam security: correctIndex and explanation must be redacted before submission.
+    assert all(q["correctIndex"] is None for q in quiz["questions"])
+    assert all(q["explanation"] is None for q in quiz["questions"])
 
-    answers = {q["id"]: q["correctIndex"] for q in quiz["questions"]}
+    # Practice check endpoint evaluates a single question and enforces ownership.
+    first_q = quiz["questions"][0]
+    forbidden_check = client.post(
+        f"/api/v1/quizzes/{quiz['id']}/check",
+        headers=second_user_headers,
+        json={"questionId": first_q["id"], "selectedIndex": 0},
+    )
+    assert forbidden_check.status_code == 404
+
+    answers: dict[str, int] = {}
+    for q in quiz["questions"]:
+        check_res = client.post(
+            f"/api/v1/quizzes/{quiz['id']}/check",
+            headers=auth_headers,
+            json={"questionId": q["id"], "selectedIndex": 0},
+        )
+        assert check_res.status_code == 200
+        check_body = check_res.json()
+        assert check_body["explanation"]
+        answers[q["id"]] = check_body["correctIndex"]
+
     attempt_res = client.post(
         f"/api/v1/quizzes/{quiz['id']}/attempt",
         headers=auth_headers,
@@ -145,6 +168,8 @@ def test_quizzes_tutor_and_progress_analytics(
     attempt_data = attempt_res.json()
     assert attempt_data["scorePercent"] == 100
     assert attempt_data["correctCount"] == len(quiz["questions"])
+    assert len(attempt_data["results"]) == len(quiz["questions"])
+    assert all(item["isCorrect"] is True for item in attempt_data["results"])
 
     # Ask Tutor across all user lectures.
     tutor_res = client.post(
@@ -197,6 +222,10 @@ def test_quizzes_tutor_and_progress_analytics(
     assert dashboard["totalQuizAttempts"] == 1
     assert dashboard["averageQuizScore"] == 100
     assert dashboard["streakDays"] >= 1
+    assert dashboard["dailyCardsGoal"] == 20
+    assert dashboard["dailyStudyMinutesGoal"] == 45
+    assert dashboard["cardsReviewedToday"] >= 0
+    assert dashboard["studyMinutesToday"] >= 1
     assert dashboard["continueLearning"]["lectureId"] == lecture_id
     assert len(dashboard["recentlyStudiedTopics"]) >= 1
     assert len(dashboard["recommendedActivities"]) >= 1

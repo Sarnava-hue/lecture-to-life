@@ -1,26 +1,27 @@
 # Lecture-to-Life
 
-Lecture-to-Life is an AI-powered learning companion that transforms lecture documents and recordings into structured study material: summaries, key takeaways, interactive concept maps, spaced-repetition flashcards, quizzes, a citation-backed RAG AI tutor, and learning progress analytics.
+Lecture-to-Life is an AI-powered learning companion that transforms lecture documents, slides, images, and audio/video recordings into structured study material: summaries, key takeaways, interactive concept maps, spaced-repetition flashcards, quizzes, a citation-backed RAG AI tutor, and learning progress analytics.
 
-## Features Implemented (Backend & AI/ML)
+## Features Implemented
 
-- **JWT Authentication & Rate Limiting (`/api/v1/auth`)**: Registration, JSON & OAuth2 login, active-user profile, bcrypt password hashing, and sliding-window auth rate limiting.
-- **Hardened Multi-Format Ingestion (`/api/v1/lectures`)**: Streaming chunked uploads up to 100 MB with magic-byte validation for `.pdf`, `.docx`, `.txt`, `.mp3`, `.wav`, `.m4a`, `.mp4`, and `.webm`, plus download, status polling, and reprocessing.
-- **Extraction & Scanned-PDF OCR**: Page-level `pypdf` extraction with OCR fallback (`pytesseract` + `Pillow` or Gemini Vision), `python-docx` section parsing, TXT extraction, and Gemini multimodal audio/video transcription.
-- **Gemini AI Study Generation & Offline Fallback**: Generates executive summaries, key takeaways, hierarchical concept maps, flashcards, and MCQs using `google-genai` structured outputs (falling back gracefully to deterministic extractive generation when `GEMINI_API_KEY` is unset).
+- **JWT Authentication, Sessions & Preferences (`/api/v1/auth`)**: Registration, JSON & OAuth2 login, refresh-token rotation + JTI session revocation (`/refresh`, `/logout`, `/logout-all`, `/sessions`), persisted student profile/study preferences, password reset flow (`/forgot-password`, `/reset-password`), bcrypt hashing, and sliding-window auth rate limiting.
+- **Hardened Multimodal Upload & Organization (`/api/v1/lectures`, `/api/v1/subjects`, `/courses`, `/folders`, `/tags`)**: Multi-file queue uploads up to 100 MB with magic-byte validation across 14 formats (`.pdf`, `.docx`, `.pptx`, `.ppt`, `.txt`, `.png`, `.jpg`, `.jpeg`, `.mp3`, `.wav`, `.m4a`, `.mp4`, `.mov`, `.webm`), SHA-256 duplicate detection, inline `/preview`, `/download`, `/reprocess`, and organization filters.
+- **Extraction & Scanned-PDF OCR**: Page-level `pypdf` extraction with OCR fallback (`pytesseract` + `Pillow` or Gemini Vision), `python-docx` section parsing, `.pptx` slide text extraction, and Gemini multimodal audio/video transcription.
+- **Gemini AI Study Generation & Offline Fallback**: Generates executive summaries, key takeaways, hierarchical concept maps, flashcards, and quizzes tailored to the user's preferred explanation depth and quiz difficulty (with deterministic extractive fallback when `GEMINI_API_KEY` is unset).
 - **Hybrid RAG AI Tutor (`/api/v1/tutor`)**: Overlapping lecture chunking, Gemini embeddings, and user-isolated hybrid semantic + lexical retrieval returning cited answers (`lectureId`, `lectureTitle`, `reference`).
-- **Spaced Repetition, Quizzes & Analytics (`/api/v1/flashcards`, `/api/v1/quizzes`, `/api/v1/progress`)**: Server-side SM-2 scheduling, server-side quiz grading, and 7-day study/mastery aggregation.
+- **Spaced Repetition, Quizzes, Dashboard & Analytics (`/api/v1/flashcards`, `/api/v1/quizzes`, `/api/v1/dashboard`, `/api/v1/progress`)**: Server-side SM-2 scheduling, server-graded practice checks & exam submissions, personalized dashboard KPIs with daily study goals, and 7-day progress charts.
 
 ## Project Structure
 
 - `backend/` — FastAPI app, SQLAlchemy 2.0 models, Alembic migrations, AI/RAG services, `Dockerfile`, and `pytest` suite
-- `frontend/` — Next.js frontend (actively developed on the `member2-frontend` branch)
+- `frontend/` — Next.js App Router SaaS workspace (landing page, auth pages, dashboard, lectures, materials library, AI notes, flashcards, quizzes, AI tutor, mind maps, planner, progress analytics, settings)
 - `docs/` — Architecture, database schema, API docs, development log, and exported `openapi.json`
 - `scripts/` — OpenAPI export utility (`export_openapi.py`)
 - `docker-compose.yml` — Local PostgreSQL + FastAPI stack
 
-## Quick Start (Local Backend)
+## Quick Start
 
+### Backend
 ```bash
 cd backend
 cp .env.example .env
@@ -35,6 +36,14 @@ alembic upgrade head
 uvicorn app.main:app --reload
 ```
 
+### Frontend
+```bash
+cd frontend
+cp .env.local.example .env.local
+npm install
+npm run dev
+```
+
 Or run PostgreSQL + FastAPI with Docker:
 
 ```bash
@@ -45,8 +54,16 @@ docker compose up --build
 
 ```bash
 cd backend
-ruff check app tests alembic/env.py
+ruff check app tests alembic/env.py ../scripts/export_openapi.py
 pytest -v
+```
+
+```bash
+cd frontend
+npm run lint
+npm run typecheck
+npm test
+npm run build
 ```
 
 Export OpenAPI schema:
@@ -61,9 +78,4 @@ python scripts/export_openapi.py
 - [Architecture](docs/ARCHITECTURE.md)
 - [Database Schema](docs/DATABASE_SCHEMA.md)
 - [API Documentation](docs/API_DOCUMENTATION.md)
-- [Development Log & Branch Merge Guide](docs/DEVELOPMENT_LOG.md)
-
-## Team
-
-- **Member 1 (`main`)** – AI/ML and Backend
-- **Member 2 (`member2-frontend`)** – Frontend and Product
+- [Development Log](docs/DEVELOPMENT_LOG.md)

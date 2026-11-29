@@ -67,8 +67,9 @@ Auth endpoints enforce sliding-window rate limiting (`429 Too Many Requests`).
 
 | Method | Path | Input | Response |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/v1/quizzes` | Optional `?lecture_id=` | `200 Quiz[]` |
-| `POST` | `/api/v1/quizzes/{id}/attempt` | `{ answers: Record<string, int>, elapsedSeconds }` | `200 { quizId, scorePercent, correctCount, totalQuestions }` |
+| `GET` | `/api/v1/quizzes` | Optional `?lecture_id=` | `200 Quiz[]` (answers redacted before attempt) |
+| `POST` | `/api/v1/quizzes/{id}/check` | `{ questionId, selectedIndex }` | `200 QuizQuestionResult` |
+| `POST` | `/api/v1/quizzes/{id}/attempt` | `{ answers: Record<string, int>, elapsedSeconds }` | `200 { quizId, scorePercent, correctCount, totalQuestions, results }` |
 
 ## AI Tutor & Progress (`/api/v1/tutor`, `/api/v1/progress`, `/api/v1/dashboard`)
 

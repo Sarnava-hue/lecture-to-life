@@ -40,3 +40,10 @@
 - Added `subjects`, `courses`, `folders`, `tags`, `document_tags`, and `documents.file_hash` / `is_archived` via Alembic revision `a1f4c8d2e9b0`.
 - Expanded magic-byte upload validation and extraction across all 14 formats (`PDF`, `DOCX`, `TXT`, `PPTX`, `PPT`, `PNG`, `JPG`, `JPEG`, `MP3`, `WAV`, `M4A`, `MP4`, `MOV`, `WEBM`), added SHA-256 per-user duplicate detection (`409` with override option), `PATCH /api/v1/lectures/{id}`, `/preview` inline stream, and CRUD APIs for `/subjects`, `/courses`, `/folders`, and `/tags`.
 - Upgraded `LectureUploader.tsx` to a multi-file queue with per-file progress and duplicate resolution, built `MaterialPreviewDialog.tsx`, and upgraded `/materials` and `/lectures` with organization controls and filters.
+
+## Step 2 — Exam Security, UI Stability & User Preference Wiring
+
+- Redacted pre-submit quiz answers (`correctIndex`, `explanation`) from `GET /api/v1/quizzes`, added `POST /api/v1/quizzes/{id}/check` for practice checks, returned per-question graded `results` from `POST /api/v1/quizzes/{id}/attempt`, and added Practice vs. Exam Mode + error handling in `QuizStudio.tsx`.
+- Added rollback + alert error handling in `FlashcardStudio.tsx`, history error banners in `TutorWorkspace.tsx`, and unique list keys in `LectureDetailTabs.tsx` / `QuizStudio.tsx`.
+- Wired `User` preferences (`preferred_explanation_level`, `preferred_quiz_difficulty`, `daily_cards_goal`, `daily_study_minutes_goal`) into lecture generation, RAG tutor prompts, and live `Daily Study Goals` tracking on `/dashboard`.
+- Synced `README.md` and added PostgreSQL Alembic migration verification (`alembic upgrade head && alembic check`) to `.github/workflows/backend-ci.yml`.

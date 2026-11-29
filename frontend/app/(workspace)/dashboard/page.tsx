@@ -254,6 +254,73 @@ export default function DashboardPage() {
         </div>
       </section>
 
+      {dashboard && (
+        <section>
+          <Card className="rounded-2xl py-5 shadow-sm">
+            <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 px-5">
+              <div>
+                <CardTitle className="text-base font-semibold">
+                  Daily Study Goals
+                </CardTitle>
+                <CardDescription className="mt-1">
+                  Measured today (UTC) against the targets configured in Settings.
+                </CardDescription>
+              </div>
+              <Link
+                href="/settings"
+                className="text-sm font-medium text-primary hover:underline"
+              >
+                Adjust goals →
+              </Link>
+            </CardHeader>
+
+            <CardContent className="grid gap-5 px-5 sm:grid-cols-2">
+              <div className="space-y-2 rounded-xl border border-border bg-muted/20 p-4">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-muted-foreground">
+                    Flashcards Reviewed Today
+                  </span>
+                  <span className="font-semibold text-foreground">
+                    {dashboard.cardsReviewedToday ?? 0} / {dashboard.dailyCardsGoal ?? 20} cards
+                  </span>
+                </div>
+                <Progress
+                  value={Math.min(
+                    100,
+                    Math.round(
+                      ((dashboard.cardsReviewedToday ?? 0) /
+                        Math.max(1, dashboard.dailyCardsGoal ?? 20)) *
+                        100
+                    )
+                  )}
+                />
+              </div>
+
+              <div className="space-y-2 rounded-xl border border-border bg-muted/20 p-4">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-muted-foreground">
+                    Study Time Logged Today
+                  </span>
+                  <span className="font-semibold text-foreground">
+                    {dashboard.studyMinutesToday ?? 0} / {dashboard.dailyStudyMinutesGoal ?? 45} min
+                  </span>
+                </div>
+                <Progress
+                  value={Math.min(
+                    100,
+                    Math.round(
+                      ((dashboard.studyMinutesToday ?? 0) /
+                        Math.max(1, dashboard.dailyStudyMinutesGoal ?? 45)) *
+                        100
+                    )
+                  )}
+                />
+              </div>
+            </CardContent>
+          </Card>
+        </section>
+      )}
+
       <section className="grid gap-6 lg:grid-cols-3">
         <Card className="rounded-2xl py-5 shadow-sm lg:col-span-2">
           <CardHeader className="flex flex-row items-center justify-between px-5">

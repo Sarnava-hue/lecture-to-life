@@ -73,6 +73,7 @@ export default function TutorWorkspace({
   const [messages, setMessages] = useState<TutorMessage[]>(initialTutorMessages);
   const [input, setInput] = useState("");
   const [isResponding, setIsResponding] = useState(false);
+  const [historyError, setHistoryError] = useState("");
 
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -112,10 +113,13 @@ export default function TutorWorkspace({
       .then((history) => {
         if (!cancelled) {
           setMessages(history.length > 0 ? history : initialTutorMessages);
+          setHistoryError("");
         }
       })
-      .catch(() => {
-        // Keep welcome message if history is unavailable.
+      .catch((err) => {
+        if (!cancelled) {
+          setHistoryError(extractApiErrorMessage(err).message);
+        }
       });
 
     return () => {
@@ -286,6 +290,14 @@ export default function TutorWorkspace({
         </Card>
 
         <Card className="flex h-[600px] flex-col rounded-2xl py-0 shadow-sm lg:col-span-3">
+          {historyError && (
+            <p
+              role="alert"
+              className="mx-5 mt-4 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+            >
+              Could not load conversation history: {historyError}
+            </p>
+          )}
           <div className="flex-1 space-y-5 overflow-y-auto p-5">
             {messages.map((message) => {
               const isUser = message.role === "user";

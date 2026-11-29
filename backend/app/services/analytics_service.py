@@ -284,14 +284,21 @@ def compute_user_analytics(db: Session, user: User) -> dict:
     cards_by_day: dict[date, int] = defaultdict(int)
     active_dates: set[date] = set()
     total_study_seconds = 0
+    study_seconds_today = 0
+    cards_reviewed_today = 0
 
     for log in logs:
         log_date = _as_utc_date(log.created_at)
         active_dates.add(log_date)
-        total_study_seconds += max(0, log.duration_seconds)
+        duration = max(0, log.duration_seconds)
+        cards = max(0, log.cards_count)
+        total_study_seconds += duration
+        if log_date == today:
+            study_seconds_today += duration
+            cards_reviewed_today += cards
         if log_date >= window_start:
-            minutes_by_day[log_date] += log.duration_seconds / 60.0
-            cards_by_day[log_date] += log.cards_count
+            minutes_by_day[log_date] += duration / 60.0
+            cards_by_day[log_date] += cards
 
     weekly_study = [
         WeeklyStudyPointSchema(
@@ -484,6 +491,10 @@ def compute_user_analytics(db: Session, user: User) -> dict:
         "total_quiz_attempts": len(attempts),
         "average_quiz_score": average_quiz_score,
         "streak_days": streak_days,
+        "cards_reviewed_today": cards_reviewed_today,
+        "study_minutes_today": round(study_seconds_today / 60),
+        "daily_cards_goal": user.daily_cards_goal,
+        "daily_study_minutes_goal": user.daily_study_minutes_goal,
         "learning_progress_percent": learning_progress_percent,
         "recently_studied_topics": recent_topics,
         "recommended_activities": recommended_activities,
@@ -524,6 +535,10 @@ def build_dashboard_response(db: Session, user: User) -> DashboardSummaryRespons
         totalQuizAttempts=data["total_quiz_attempts"],
         averageQuizScore=data["average_quiz_score"],
         streakDays=data["streak_days"],
+        cardsReviewedToday=data["cards_reviewed_today"],
+        studyMinutesToday=data["study_minutes_today"],
+        dailyCardsGoal=data["daily_cards_goal"],
+        dailyStudyMinutesGoal=data["daily_study_minutes_goal"],
         learningProgressPercent=data["learning_progress_percent"],
         recentLectures=data["recent_lectures"],
         recentlyStudiedTopics=data["recently_studied_topics"],

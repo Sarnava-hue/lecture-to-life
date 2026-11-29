@@ -111,6 +111,7 @@ def ask_tutor_with_rag(
     user_id: int,
     question: str,
     document_id: int | None = None,
+    explanation_level: str = "Intermediate",
     gemini_client: Any = None,
 ) -> tuple[str, list[dict[str, str]]]:
     """Retrieve grounded lecture chunks and synthesize a cited tutor answer."""
@@ -125,6 +126,7 @@ def ask_tutor_with_rag(
     answer = answer_grounded_question(
         question=question,
         context_chunks=chunks,
+        explanation_level=explanation_level,
         client=gemini_client,
     )
 

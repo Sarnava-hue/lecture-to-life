@@ -2084,6 +2084,64 @@
         }
       }
     },
+    "/api/v1/quizzes/{quiz_id}/check": {
+      "post": {
+        "tags": [
+          "Quizzes"
+        ],
+        "summary": "Check Quiz Question",
+        "description": "Evaluate a single practice-mode quiz question server-side without revealing full quiz answers.",
+        "operationId": "check_quiz_question_api_v1_quizzes__quiz_id__check_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "quiz_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Quiz Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuizCheckQuestionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuizQuestionResultSchema"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/quizzes/{quiz_id}/attempt": {
       "post": {
         "tags": [
@@ -2850,6 +2908,26 @@
             "type": "integer",
             "title": "Streakdays"
           },
+          "cardsReviewedToday": {
+            "type": "integer",
+            "title": "Cardsreviewedtoday",
+            "default": 0
+          },
+          "studyMinutesToday": {
+            "type": "integer",
+            "title": "Studyminutestoday",
+            "default": 0
+          },
+          "dailyCardsGoal": {
+            "type": "integer",
+            "title": "Dailycardsgoal",
+            "default": 20
+          },
+          "dailyStudyMinutesGoal": {
+            "type": "integer",
+            "title": "Dailystudyminutesgoal",
+            "default": 45
+          },
           "learningProgressPercent": {
             "type": "integer",
             "title": "Learningprogresspercent"
@@ -3546,6 +3624,25 @@
         ],
         "title": "ProgressAnalyticsResponse"
       },
+      "QuizCheckQuestionRequest": {
+        "properties": {
+          "questionId": {
+            "type": "string",
+            "title": "Questionid"
+          },
+          "selectedIndex": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Selectedindex"
+          }
+        },
+        "type": "object",
+        "required": [
+          "questionId",
+          "selectedIndex"
+        ],
+        "title": "QuizCheckQuestionRequest"
+      },
       "QuizQuestionResponse": {
         "properties": {
           "id": {
@@ -3564,11 +3661,25 @@
             "title": "Options"
           },
           "correctIndex": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Correctindex"
           },
           "explanation": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Explanation"
           },
           "sourceRef": {
@@ -3581,11 +3692,53 @@
           "id",
           "question",
           "options",
-          "correctIndex",
-          "explanation",
           "sourceRef"
         ],
         "title": "QuizQuestionResponse"
+      },
+      "QuizQuestionResultSchema": {
+        "properties": {
+          "questionId": {
+            "type": "string",
+            "title": "Questionid"
+          },
+          "selectedIndex": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selectedindex"
+          },
+          "correctIndex": {
+            "type": "integer",
+            "title": "Correctindex"
+          },
+          "isCorrect": {
+            "type": "boolean",
+            "title": "Iscorrect"
+          },
+          "explanation": {
+            "type": "string",
+            "title": "Explanation"
+          },
+          "sourceRef": {
+            "type": "string",
+            "title": "Sourceref"
+          }
+        },
+        "type": "object",
+        "required": [
+          "questionId",
+          "correctIndex",
+          "isCorrect",
+          "explanation",
+          "sourceRef"
+        ],
+        "title": "QuizQuestionResultSchema"
       },
       "QuizResponse": {
         "properties": {
@@ -4030,6 +4183,13 @@
           "totalQuestions": {
             "type": "integer",
             "title": "Totalquestions"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/QuizQuestionResultSchema"
+            },
+            "type": "array",
+            "title": "Results"
           }
         },
         "type": "object",

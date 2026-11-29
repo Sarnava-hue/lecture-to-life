@@ -71,6 +71,7 @@ def ask_tutor(
         user_id=current_user.id,
         question=payload.question.strip(),
         document_id=doc_id,
+        explanation_level=current_user.preferred_explanation_level,
         gemini_client=gemini_client,
     )
 

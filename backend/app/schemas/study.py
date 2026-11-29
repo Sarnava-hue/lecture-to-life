@@ -46,7 +46,25 @@ class QuizQuestionResponse(BaseModel):
     id: StrId
     question: str
     options: list[str]
+    correct_index: int | None = Field(default=None, alias="correctIndex")
+    explanation: str | None = None
+    source_ref: str = Field(alias="sourceRef")
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class QuizCheckQuestionRequest(BaseModel):
+    question_id: str = Field(alias="questionId")
+    selected_index: int = Field(..., ge=0, alias="selectedIndex")
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class QuizQuestionResultSchema(BaseModel):
+    question_id: StrId = Field(alias="questionId")
+    selected_index: int | None = Field(default=None, alias="selectedIndex")
     correct_index: int = Field(alias="correctIndex")
+    is_correct: bool = Field(alias="isCorrect")
     explanation: str
     source_ref: str = Field(alias="sourceRef")
 
@@ -79,6 +97,7 @@ class SubmitQuizResponse(BaseModel):
     score_percent: int = Field(alias="scorePercent")
     correct_count: int = Field(alias="correctCount")
     total_questions: int = Field(alias="totalQuestions")
+    results: list[QuizQuestionResultSchema] = Field(default_factory=list)
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -200,6 +219,10 @@ class DashboardSummaryResponse(BaseModel):
     total_quiz_attempts: int = Field(alias="totalQuizAttempts")
     average_quiz_score: int | None = Field(alias="averageQuizScore")
     streak_days: int = Field(alias="streakDays")
+    cards_reviewed_today: int = Field(default=0, alias="cardsReviewedToday")
+    study_minutes_today: int = Field(default=0, alias="studyMinutesToday")
+    daily_cards_goal: int = Field(default=20, alias="dailyCardsGoal")
+    daily_study_minutes_goal: int = Field(default=45, alias="dailyStudyMinutesGoal")
     learning_progress_percent: int = Field(alias="learningProgressPercent")
     recent_lectures: list[LectureResponse] = Field(alias="recentLectures")
     recently_studied_topics: list[RecentTopicSchema] = Field(

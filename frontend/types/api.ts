@@ -187,6 +187,21 @@ export interface ReviewFlashcardRequest {
   nextReviewLabel: string;
 }
 
+export interface CheckQuizQuestionRequest {
+  quizId: string;
+  questionId: string;
+  selectedIndex: number;
+}
+
+export interface QuizQuestionResult {
+  questionId: string;
+  selectedIndex?: number | null;
+  correctIndex: number;
+  isCorrect: boolean;
+  explanation: string;
+  sourceRef: string;
+}
+
 export interface SubmitQuizRequest {
   quizId: string;
   answers: Record<string, number>;
@@ -198,6 +213,7 @@ export interface SubmitQuizResponse {
   scorePercent: number;
   correctCount: number;
   totalQuestions: number;
+  results?: QuizQuestionResult[];
 }
 
 export interface TutorAskRequest {
@@ -274,6 +290,10 @@ export interface DashboardSummaryResponse {
   totalQuizAttempts: number;
   averageQuizScore: number | null;
   streakDays: number;
+  cardsReviewedToday?: number;
+  studyMinutesToday?: number;
+  dailyCardsGoal?: number;
+  dailyStudyMinutesGoal?: number;
   learningProgressPercent: number;
   recentLectures: Lecture[];
   recentlyStudiedTopics: RecentTopic[];

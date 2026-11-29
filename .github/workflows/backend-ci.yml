@@ -16,6 +16,21 @@ jobs:
   verify:
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_postgres_password
+          POSTGRES_DB: lecture_to_life_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     defaults:
       run:
         working-directory: backend
@@ -37,7 +52,16 @@ jobs:
           pip install -r requirements.txt
 
       - name: Lint with Ruff
-        run: ruff check app tests
+        run: ruff check app tests alembic/env.py ../scripts/export_openapi.py
+
+      - name: Verify PostgreSQL Alembic migrations
+        env:
+          DATABASE_URL: postgresql+psycopg2://postgres:ci_postgres_password@localhost:5432/lecture_to_life_ci
+          SECRET_KEY: ci-migration-verification-secret-key-at-least-32-chars
+          ENVIRONMENT: test
+        run: |
+          python -m alembic upgrade head
+          python -m alembic check
 
       - name: Run pytest suite
         run: pytest -v

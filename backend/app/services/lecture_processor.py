@@ -11,6 +11,7 @@ from app.models.flashcard import Flashcard
 from app.models.lecture_chunk import LectureChunk
 from app.models.quiz import Quiz, QuizQuestion
 from app.models.tutor import StudyActivityLog
+from app.models.user import User
 from app.services.chunking_service import chunk_segments
 from app.services.extraction_service import extract_lecture_content
 from app.services.gemini_service import embed_texts, generate_study_bundle
@@ -77,6 +78,14 @@ def process_lecture_background(
             document.progress = 70
             db.commit()
 
+            owner = db.get(User, document.user_id)
+            explanation_level = (
+                owner.preferred_explanation_level if owner else "Intermediate"
+            )
+            quiz_difficulty = (
+                owner.preferred_quiz_difficulty if owner else "Medium"
+            )
+
             targets = list(document.targets or ["summary"])
             bundle = generate_study_bundle(
                 title=document.title or document.filename,
@@ -84,6 +93,8 @@ def process_lecture_background(
                 extracted_text=extracted_text,
                 segments=segments,
                 targets=targets,
+                explanation_level=explanation_level,
+                quiz_difficulty=quiz_difficulty,
                 client=gemini_client,
             )
 

@@ -123,7 +123,7 @@ export default function LectureDetailTabs({
               <ul className="space-y-2.5">
                 {lecture.keyTakeaways.map((takeaway, index) => (
                   <li
-                    key={takeaway}
+                    key={`${index}-${takeaway}`}
                     className="flex items-start gap-3 rounded-xl border border-border bg-muted/30 p-3.5 text-sm leading-6 text-foreground"
                   >
                     <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">

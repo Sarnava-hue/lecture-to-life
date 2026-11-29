@@ -19,6 +19,7 @@ import {
 import type {
   AuthResponse,
   ChangePasswordRequest,
+  CheckQuizQuestionRequest,
   CourseItem,
   CreateFlashcardRequest,
   DashboardSummaryResponse,
@@ -30,6 +31,7 @@ import type {
   LoginRequest,
   MessageResponse,
   ProgressAnalyticsResponse,
+  QuizQuestionResult,
   RegisterRequest,
   ReviewFlashcardRequest,
   SubjectItem,
@@ -554,22 +556,58 @@ export async function fetchQuizzes(lectureId?: string): Promise<Quiz[]> {
   return response.data;
 }
 
+export async function checkQuizQuestion(
+  payload: CheckQuizQuestionRequest
+): Promise<QuizQuestionResult> {
+  if (isMockModeEnabled()) {
+    const quiz = quizzesData.find((item) => item.id === payload.quizId);
+    const question = quiz?.questions.find((q) => q.id === payload.questionId);
+    const correctIndex = question?.correctIndex ?? 0;
+    return {
+      questionId: payload.questionId,
+      selectedIndex: payload.selectedIndex,
+      correctIndex,
+      isCorrect: payload.selectedIndex === correctIndex,
+      explanation: question?.explanation ?? "",
+      sourceRef: question?.sourceRef ?? "",
+    };
+  }
+
+  const response = await apiClient.post<QuizQuestionResult>(
+    `${API_PREFIX}/quizzes/${payload.quizId}/check`,
+    {
+      questionId: payload.questionId,
+      selectedIndex: payload.selectedIndex,
+    }
+  );
+  return response.data;
+}
+
 export async function submitQuizAttempt(
   payload: SubmitQuizRequest
 ): Promise<SubmitQuizResponse> {
   if (isMockModeEnabled()) {
     const quiz = quizzesData.find((item) => item.id === payload.quizId);
     const total = quiz?.questions.length ?? 0;
-    const correct = quiz
-      ? quiz.questions.filter(
-          (q) => payload.answers[q.id] === q.correctIndex
-        ).length
-      : 0;
+    const results: QuizQuestionResult[] = (quiz?.questions ?? []).map((q) => {
+      const selectedIndex = payload.answers[q.id];
+      const correctIndex = q.correctIndex ?? 0;
+      return {
+        questionId: q.id,
+        selectedIndex: selectedIndex ?? null,
+        correctIndex,
+        isCorrect: selectedIndex === correctIndex,
+        explanation: q.explanation ?? "",
+        sourceRef: q.sourceRef,
+      };
+    });
+    const correct = results.filter((r) => r.isCorrect).length;
     return {
       quizId: payload.quizId,
       correctCount: correct,
       totalQuestions: total,
       scorePercent: total > 0 ? Math.round((correct / total) * 100) : 0,
+      results,
     };
   }
 
@@ -690,6 +728,10 @@ export async function fetchDashboardSummary(): Promise<DashboardSummaryResponse>
       totalQuizAttempts: quizScoreTrendData.length,
       averageQuizScore: 83,
       streakDays: 7,
+      cardsReviewedToday: 14,
+      studyMinutesToday: 30,
+      dailyCardsGoal: 25,
+      dailyStudyMinutesGoal: 45,
       learningProgressPercent: 78,
       recentLectures: lecturesData,
       recentlyStudiedTopics: lecturesData.map((l) => ({

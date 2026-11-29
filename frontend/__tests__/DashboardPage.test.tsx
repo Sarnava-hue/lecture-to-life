@@ -12,6 +12,7 @@ describe("DashboardPage", () => {
 
     expect(screen.getByText("Uploaded Lectures")).toBeInTheDocument();
     expect(screen.getByText("Flashcards Due")).toBeInTheDocument();
+    expect(screen.getByText("Daily Study Goals")).toBeInTheDocument();
     expect(screen.getByText("Continue Learning")).toBeInTheDocument();
     expect(screen.getByText("Recommended Activities")).toBeInTheDocument();
     expect(screen.getByText("Upcoming Revision Tasks")).toBeInTheDocument();

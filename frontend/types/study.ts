@@ -86,8 +86,8 @@ export interface QuizQuestion {
   id: string;
   question: string;
   options: string[];
-  correctIndex: number;
-  explanation: string;
+  correctIndex?: number | null;
+  explanation?: string | null;
   sourceRef: string;
 }
 

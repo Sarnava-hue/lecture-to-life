@@ -132,6 +132,8 @@ export default function FlashcardStudio({
   const [newFront, setNewFront] = useState("");
   const [newBack, setNewBack] = useState("");
   const [newHint, setNewHint] = useState("");
+  const [submittingCard, setSubmittingCard] = useState(false);
+  const [formError, setFormError] = useState("");
 
   useEffect(() => {
     if (mockMode) {
@@ -199,20 +201,10 @@ export default function FlashcardStudio({
               : "easy");
 
       const targetCardId = currentCard.id;
+      const previousCard = currentCard;
+      const previousIndex = safeIndex;
 
-      void reviewFlashcard({
-        flashcardId: targetCardId,
-        rating: resolvedRating,
-        nextMastery,
-        nextReviewLabel,
-      }).then((updated) => {
-        if (updated) {
-          setCards((prev) =>
-            prev.map((item) => (item.id === targetCardId ? updated : item))
-          );
-        }
-      });
-
+      setLoadError("");
       setCards((prev) =>
         prev.map((item) =>
           item.id === targetCardId
@@ -229,6 +221,29 @@ export default function FlashcardStudio({
       } else {
         setCurrentIndex(safeIndex + 1);
       }
+
+      void reviewFlashcard({
+        flashcardId: targetCardId,
+        rating: resolvedRating,
+        nextMastery,
+        nextReviewLabel,
+      })
+        .then((updated) => {
+          if (updated) {
+            setCards((prev) =>
+              prev.map((item) => (item.id === targetCardId ? updated : item))
+            );
+          }
+        })
+        .catch((err) => {
+          setCards((prev) =>
+            prev.map((item) => (item.id === targetCardId ? previousCard : item))
+          );
+          setReviewedCount((count) => Math.max(0, count - 1));
+          setSessionDone(false);
+          setCurrentIndex(previousIndex);
+          setLoadError(extractApiErrorMessage(err).message);
+        });
     },
     [currentCard, deck.length, safeIndex]
   );
@@ -277,25 +292,33 @@ export default function FlashcardStudio({
 
   async function handleAddCard(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!newFront.trim() || !newBack.trim() || !newLectureId) {
+    if (!newFront.trim() || !newBack.trim() || !newLectureId || submittingCard) {
       return;
     }
 
-    const created = await createFlashcard({
-      lectureId: newLectureId,
-      front: newFront.trim(),
-      back: newBack.trim(),
-      hint: newHint.trim() || undefined,
-    });
+    setSubmittingCard(true);
+    setFormError("");
+    try {
+      const created = await createFlashcard({
+        lectureId: newLectureId,
+        front: newFront.trim(),
+        back: newBack.trim(),
+        hint: newHint.trim() || undefined,
+      });
 
-    setCards((prev) => [created, ...prev]);
-    setNewFront("");
-    setNewBack("");
-    setNewHint("");
-    setAddOpen(false);
-    setCurrentIndex(0);
-    setSessionDone(false);
-    setIsFlipped(false);
+      setCards((prev) => [created, ...prev]);
+      setNewFront("");
+      setNewBack("");
+      setNewHint("");
+      setAddOpen(false);
+      setCurrentIndex(0);
+      setSessionDone(false);
+      setIsFlipped(false);
+    } catch (err) {
+      setFormError(extractApiErrorMessage(err).message);
+    } finally {
+      setSubmittingCard(false);
+    }
   }
 
   const progressPercent =
@@ -600,6 +623,15 @@ export default function FlashcardStudio({
               />
             </div>
 
+            {formError && (
+              <p
+                role="alert"
+                className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+              >
+                {formError}
+              </p>
+            )}
+
             <DialogFooter>
               <Button
                 type="button"
@@ -608,7 +640,10 @@ export default function FlashcardStudio({
               >
                 Cancel
               </Button>
-              <Button type="submit">Save Flashcard</Button>
+              <Button type="submit" disabled={submittingCard}>
+                {submittingCard && <Loader2 size={14} className="animate-spin" />}
+                Save Flashcard
+              </Button>
             </DialogFooter>
           </form>
         </DialogContent>

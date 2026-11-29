@@ -197,6 +197,7 @@ def _build_extractive_fallback_bundle(
     extracted_text: str,
     segments: list[dict[str, Any]],
     targets: list[str],
+    quiz_difficulty: str = "Medium",
 ) -> GeneratedStudyBundle:
     """Deterministic fallback generator when GEMINI_API_KEY is unset or unavailable."""
     sentences = [
@@ -286,10 +287,15 @@ def _build_extractive_fallback_bundle(
                     source_ref=ref,
                 )
             )
+        resolved_difficulty: Literal["Easy", "Medium", "Hard"] = (
+            quiz_difficulty
+            if quiz_difficulty in {"Easy", "Medium", "Hard"}
+            else "Medium"
+        )
         if questions:
             quiz = GeneratedQuiz(
                 title=f"{title} — Comprehension Check",
-                difficulty="Medium",
+                difficulty=resolved_difficulty,
                 estimated_minutes=max(2, len(questions) * 2),
                 questions=questions,
             )
@@ -310,6 +316,8 @@ def generate_study_bundle(
     extracted_text: str,
     segments: list[dict[str, Any]],
     targets: list[str],
+    explanation_level: str = "Intermediate",
+    quiz_difficulty: str = "Medium",
     client: genai.Client | None = None,
 ) -> GeneratedStudyBundle:
     """Generate structured study materials with Gemini or extractive fallback."""
@@ -321,6 +329,7 @@ def generate_study_bundle(
             extracted_text=extracted_text,
             segments=segments,
             targets=targets,
+            quiz_difficulty=quiz_difficulty,
         )
 
     trimmed_context = "\n\n".join(
@@ -334,12 +343,13 @@ def generate_study_bundle(
     prompt = (
         f"You are an expert educational AI tutor. Analyze the lecture '{title}' "
         f"(subject: '{subject}') and produce ONLY the requested artifacts: [{requested}].\n"
+        f"Tailor explanation depth to '{explanation_level}' level.\n"
         "- If 'summary' is requested: write a concise executive summary and 3-5 key_takeaways.\n"
         "- If 'conceptMap' is requested: create 5-9 hierarchical concept_nodes with root at "
         "(x=250, y=20, kind='root'), branches around y=140, leaves around y=260 spread across "
         "x in [40..460], plus descriptive concept_edges.\n"
         "- If 'flashcards' is requested: create 4-6 active-recall flashcards with helpful hints.\n"
-        "- If 'quiz' is requested: create a quiz with 3-5 multiple-choice questions, 4 options each, "
+        f"- If 'quiz' is requested: create a '{quiz_difficulty}' difficulty quiz with 3-5 multiple-choice questions, 4 options each, "
         "valid 0-based correct_index, concise explanation, and source_ref matching the lecture references.\n"
         "Leave unrequested artifact lists empty (and quiz=null).\n\n"
         f"LECTURE CONTENT:\n{trimmed_context}"
@@ -369,6 +379,7 @@ def generate_study_bundle(
         extracted_text=extracted_text,
         segments=segments,
         targets=targets,
+        quiz_difficulty=quiz_difficulty,
     )
 
 
@@ -420,6 +431,7 @@ def cosine_similarity(vec_a: list[float], vec_b: list[float]) -> float:
 def answer_grounded_question(
     question: str,
     context_chunks: list[dict[str, Any]],
+    explanation_level: str = "Intermediate",
     client: genai.Client | None = None,
 ) -> str:
     """Synthesize a source-grounded tutor answer from retrieved lecture chunks."""
@@ -437,7 +449,8 @@ def answer_grounded_question(
         )
         prompt = (
             "You are Lecture-to-Life's AI Study Tutor. Answer the student's question using ONLY "
-            "the lecture excerpts below. Cite references inline (e.g., Page 2 or Section 1). "
+            f"the lecture excerpts below, matched to '{explanation_level}' explanation depth. "
+            "Cite references inline (e.g., Page 2 or Section 1). "
             "If the excerpts do not contain the answer, state that clearly.\n\n"
             f"EXCERPTS:\n{context_block}\n\nQUESTION: {question}"
         )

@@ -25,12 +25,19 @@ import {
 import { Progress } from "@/components/ui/progress";
 import { extractApiErrorMessage, isMockModeEnabled } from "@/lib/api-client";
 import { quizzesData } from "@/lib/mock-data";
-import { fetchQuizzes, submitQuizAttempt } from "@/lib/services/study-service";
+import {
+  checkQuizQuestion,
+  fetchQuizzes,
+  submitQuizAttempt,
+} from "@/lib/services/study-service";
+import type { QuizQuestionResult, SubmitQuizResponse } from "@/types/api";
 import type { Quiz } from "@/types/study";
 
 export interface QuizStudioProps {
   initialLectureId?: string;
 }
+
+type QuizAttemptMode = "practice" | "exam";
 
 function formatDuration(seconds: number): string {
   const mins = Math.floor(seconds / 60);
@@ -54,10 +61,18 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
     return quizzesData.find((q) => q.lectureId === initialLectureId) ?? null;
   });
   const [questionIndex, setQuestionIndex] = useState(0);
+  const [quizMode, setQuizMode] = useState<QuizAttemptMode>("practice");
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
-  const [checked, setChecked] = useState(false);
+  const [checkedResult, setCheckedResult] = useState<QuizQuestionResult | null>(
+    null
+  );
+  const [checking, setChecking] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
   const [answers, setAnswers] = useState<Record<string, number>>({});
-  const [finished, setFinished] = useState(false);
+  const [attemptResult, setAttemptResult] = useState<SubmitQuizResponse | null>(
+    null
+  );
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [bestScores, setBestScores] = useState<Record<string, number>>({});
 
@@ -100,7 +115,7 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
   }, [initialLectureId, mockMode]);
 
   useEffect(() => {
-    if (!activeQuiz || finished) {
+    if (!activeQuiz || attemptResult) {
       return;
     }
 
@@ -109,25 +124,84 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [activeQuiz, finished]);
+  }, [activeQuiz, attemptResult]);
 
-  function startQuiz(quiz: Quiz) {
+  function startQuiz(quiz: Quiz, mode: QuizAttemptMode = quizMode) {
+    setQuizMode(mode);
     setActiveQuiz(quiz);
     setQuestionIndex(0);
     setSelectedOption(null);
-    setChecked(false);
+    setCheckedResult(null);
+    setChecking(false);
+    setSubmitting(false);
+    setSubmitError("");
     setAnswers({});
-    setFinished(false);
+    setAttemptResult(null);
     setElapsedSeconds(0);
   }
 
-  function handleCheckAnswer() {
-    if (!activeQuiz || selectedOption === null) {
+  async function handleCheckAnswer() {
+    if (!activeQuiz || selectedOption === null || checking) {
       return;
     }
     const currentQuestion = activeQuiz.questions[questionIndex];
-    setAnswers((prev) => ({ ...prev, [currentQuestion.id]: selectedOption }));
-    setChecked(true);
+    setSubmitError("");
+
+    if (
+      mockMode &&
+      currentQuestion.correctIndex !== undefined &&
+      currentQuestion.correctIndex !== null
+    ) {
+      setAnswers((prev) => ({ ...prev, [currentQuestion.id]: selectedOption }));
+      setCheckedResult({
+        questionId: currentQuestion.id,
+        selectedIndex: selectedOption,
+        correctIndex: currentQuestion.correctIndex,
+        isCorrect: selectedOption === currentQuestion.correctIndex,
+        explanation: currentQuestion.explanation ?? "",
+        sourceRef: currentQuestion.sourceRef,
+      });
+      return;
+    }
+
+    setChecking(true);
+    try {
+      const result = await checkQuizQuestion({
+        quizId: activeQuiz.id,
+        questionId: currentQuestion.id,
+        selectedIndex: selectedOption,
+      });
+      setAnswers((prev) => ({ ...prev, [currentQuestion.id]: selectedOption }));
+      setCheckedResult(result);
+    } catch (err) {
+      setSubmitError(extractApiErrorMessage(err).message);
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  async function submitFinalAnswers(finalAnswers: Record<string, number>) {
+    if (!activeQuiz || submitting) {
+      return;
+    }
+    setSubmitting(true);
+    setSubmitError("");
+    try {
+      const result = await submitQuizAttempt({
+        quizId: activeQuiz.id,
+        answers: finalAnswers,
+        elapsedSeconds,
+      });
+      setBestScores((prev) => ({
+        ...prev,
+        [activeQuiz.id]: Math.max(prev[activeQuiz.id] ?? 0, result.scorePercent),
+      }));
+      setAttemptResult(result);
+    } catch (err) {
+      setSubmitError(extractApiErrorMessage(err).message);
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   async function handleNextQuestion() {
@@ -135,23 +209,22 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
       return;
     }
 
+    let updatedAnswers = answers;
+    if (quizMode === "exam" && selectedOption !== null) {
+      const currentQuestion = activeQuiz.questions[questionIndex];
+      updatedAnswers = { ...answers, [currentQuestion.id]: selectedOption };
+      setAnswers(updatedAnswers);
+    }
+
     if (questionIndex + 1 >= activeQuiz.questions.length) {
-      const result = await submitQuizAttempt({
-        quizId: activeQuiz.id,
-        answers,
-        elapsedSeconds,
-      });
-      setBestScores((prev) => ({
-        ...prev,
-        [activeQuiz.id]: Math.max(prev[activeQuiz.id] ?? 0, result.scorePercent),
-      }));
-      setFinished(true);
+      await submitFinalAnswers(updatedAnswers);
       return;
     }
 
     setQuestionIndex((prev) => prev + 1);
     setSelectedOption(null);
-    setChecked(false);
+    setCheckedResult(null);
+    setSubmitError("");
   }
 
   if (!activeQuiz) {
@@ -229,14 +302,22 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
                     </div>
                   </CardContent>
 
-                  <CardFooter className="bg-transparent px-5 pt-3">
+                  <CardFooter className="flex gap-2 bg-transparent px-5 pt-3">
                     <Button
                       type="button"
-                      onClick={() => startQuiz(quiz)}
-                      className="w-full rounded-xl"
+                      onClick={() => startQuiz(quiz, "practice")}
+                      className="flex-1 rounded-xl"
                     >
-                      Start Quiz
+                      Practice
                       <ArrowRight size={15} />
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => startQuiz(quiz, "exam")}
+                      className="rounded-xl"
+                    >
+                      Exam Mode
                     </Button>
                   </CardFooter>
                 </Card>
@@ -248,14 +329,13 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
     );
   }
 
-  if (finished) {
-    const correctCount = activeQuiz.questions.filter(
-      (q) => answers[q.id] === q.correctIndex
-    ).length;
-    const scorePercent =
-      activeQuiz.questions.length > 0
-        ? Math.round((correctCount / activeQuiz.questions.length) * 100)
-        : 0;
+  if (attemptResult) {
+    const correctCount = attemptResult.correctCount;
+    const totalCount = attemptResult.totalQuestions || activeQuiz.questions.length;
+    const scorePercent = attemptResult.scorePercent;
+    const resultMap = new Map(
+      (attemptResult.results ?? []).map((item) => [item.questionId, item])
+    );
 
     return (
       <div className="mx-auto max-w-3xl space-y-6">
@@ -266,18 +346,23 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
             </div>
 
             <div>
-              <Badge variant="secondary">{activeQuiz.lectureTitle}</Badge>
+              <div className="flex items-center justify-center gap-2">
+                <Badge variant="secondary">{activeQuiz.lectureTitle}</Badge>
+                <Badge variant="outline">
+                  {quizMode === "exam" ? "Exam Mode" : "Practice Mode"}
+                </Badge>
+              </div>
               <h1 className="mt-3 text-3xl font-bold text-foreground">
                 You scored {scorePercent}%
               </h1>
               <p className="mt-1 text-sm text-muted-foreground">
-                {correctCount} of {activeQuiz.questions.length} correct · Completed in{" "}
+                {correctCount} of {totalCount} correct · Completed in{" "}
                 {formatDuration(elapsedSeconds)}
               </p>
             </div>
 
             <div className="flex flex-wrap justify-center gap-3 pt-2">
-              <Button type="button" onClick={() => startQuiz(activeQuiz)}>
+              <Button type="button" onClick={() => startQuiz(activeQuiz, quizMode)}>
                 <RotateCcw size={15} />
                 Retake Quiz
               </Button>
@@ -298,8 +383,15 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
           </h2>
 
           {activeQuiz.questions.map((question, idx) => {
-            const userChoice = answers[question.id];
-            const isCorrect = userChoice === question.correctIndex;
+            const graded = resultMap.get(question.id);
+            const userChoice = graded?.selectedIndex ?? answers[question.id];
+            const resolvedCorrectIndex =
+              graded?.correctIndex ?? question.correctIndex ?? 0;
+            const resolvedExplanation =
+              graded?.explanation ?? question.explanation ?? "";
+            const isCorrect =
+              graded?.isCorrect ?? userChoice === resolvedCorrectIndex;
+
             return (
               <Card key={question.id} className="rounded-2xl py-4 shadow-sm">
                 <CardContent className="space-y-2 px-5">
@@ -323,19 +415,21 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
                   <p className="text-xs text-muted-foreground">
                     Your answer:{" "}
                     <span className="font-medium text-foreground">
-                      {userChoice !== undefined
+                      {userChoice !== undefined && userChoice !== null
                         ? question.options[userChoice]
                         : "Unanswered"}
                     </span>{" "}
                     · Correct:{" "}
                     <span className="font-medium text-emerald-600 dark:text-emerald-400">
-                      {question.options[question.correctIndex]}
+                      {question.options[resolvedCorrectIndex]}
                     </span>
                   </p>
 
-                  <p className="rounded-lg bg-muted/50 p-3 text-xs leading-5 text-muted-foreground">
-                    {question.explanation}
-                  </p>
+                  {resolvedExplanation && (
+                    <p className="rounded-lg bg-muted/50 p-3 text-xs leading-5 text-muted-foreground">
+                      {resolvedExplanation}
+                    </p>
+                  )}
                 </CardContent>
               </Card>
             );
@@ -346,15 +440,23 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
   }
 
   const currentQuestion = activeQuiz.questions[questionIndex];
+  const isChecked = checkedResult !== null;
   const progressValue = Math.round(
-    ((questionIndex + (checked ? 1 : 0)) / activeQuiz.questions.length) * 100
+    ((questionIndex + (isChecked || quizMode === "exam" ? 1 : 0)) /
+      activeQuiz.questions.length) *
+      100
   );
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <Badge variant="secondary">{activeQuiz.lectureTitle}</Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="secondary">{activeQuiz.lectureTitle}</Badge>
+            <Badge variant="outline">
+              {quizMode === "exam" ? "Exam Mode" : "Practice Mode"}
+            </Badge>
+          </div>
           <h1 className="mt-2 text-2xl font-bold text-foreground">
             {activeQuiz.title}
           </h1>
@@ -395,11 +497,12 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
           <div className="space-y-2.5">
             {currentQuestion.options.map((option, idx) => {
               const isSelected = selectedOption === idx;
-              const isCorrectOption = idx === currentQuestion.correctIndex;
+              const isCorrectOption =
+                isChecked && idx === checkedResult.correctIndex;
 
               let optionStyle =
                 "border-border bg-card hover:border-primary/50 hover:bg-muted/40";
-              if (checked) {
+              if (isChecked) {
                 if (isCorrectOption) {
                   optionStyle =
                     "border-emerald-500 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300";
@@ -413,9 +516,9 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
 
               return (
                 <button
-                  key={option}
+                  key={`${currentQuestion.id}-opt-${idx}`}
                   type="button"
-                  disabled={checked}
+                  disabled={isChecked || submitting}
                   onClick={() => setSelectedOption(idx)}
                   className={`flex w-full items-center gap-3 rounded-xl border p-4 text-left text-sm transition ${optionStyle}`}
                 >
@@ -428,38 +531,63 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
             })}
           </div>
 
-          {checked && (
+          {isChecked && (
             <div className="rounded-xl border border-border bg-muted/40 p-4 text-sm">
               <p className="font-semibold text-foreground">
-                {selectedOption === currentQuestion.correctIndex
-                  ? "Correct!"
-                  : "Not quite"}
+                {checkedResult.isCorrect ? "Correct!" : "Not quite"}
               </p>
               <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                {currentQuestion.explanation}
+                {checkedResult.explanation}
               </p>
             </div>
           )}
 
+          {submitError && (
+            <p
+              role="alert"
+              className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+            >
+              {submitError}
+            </p>
+          )}
+
           <div className="flex justify-end pt-1">
-            {!checked ? (
-              <Button
-                type="button"
-                disabled={selectedOption === null}
-                onClick={handleCheckAnswer}
-                className="rounded-xl px-5"
-              >
-                Check Answer
-              </Button>
+            {quizMode === "practice" ? (
+              !isChecked ? (
+                <Button
+                  type="button"
+                  disabled={selectedOption === null || checking}
+                  onClick={() => void handleCheckAnswer()}
+                  className="rounded-xl px-5"
+                >
+                  {checking && <Loader2 size={15} className="animate-spin" />}
+                  Check Answer
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => void handleNextQuestion()}
+                  className="rounded-xl px-5"
+                >
+                  {submitting && <Loader2 size={15} className="animate-spin" />}
+                  {questionIndex + 1 >= activeQuiz.questions.length
+                    ? "Finish Quiz"
+                    : "Next Question"}
+                  <ArrowRight size={15} />
+                </Button>
+              )
             ) : (
               <Button
                 type="button"
-                onClick={handleNextQuestion}
+                disabled={selectedOption === null || submitting}
+                onClick={() => void handleNextQuestion()}
                 className="rounded-xl px-5"
               >
+                {submitting && <Loader2 size={15} className="animate-spin" />}
                 {questionIndex + 1 >= activeQuiz.questions.length
-                  ? "Finish Quiz"
-                  : "Next Question"}
+                  ? "Submit Exam"
+                  : "Save & Next"}
                 <ArrowRight size={15} />
               </Button>
             )}
