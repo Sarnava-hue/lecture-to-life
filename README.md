@@ -5,8 +5,8 @@ Lecture-to-Life is an AI-powered learning companion that transforms lecture docu
 ## Features Implemented
 
 - **JWT Authentication, Sessions & Preferences (`/api/v1/auth`)**: Registration, JSON & OAuth2 login, refresh-token rotation + JTI session revocation (`/refresh`, `/logout`, `/logout-all`, `/sessions`), persisted student profile/study preferences, password reset flow (`/forgot-password`, `/reset-password`), bcrypt hashing, and sliding-window auth rate limiting.
-- **Hardened Multimodal Upload & Organization (`/api/v1/lectures`, `/api/v1/subjects`, `/courses`, `/folders`, `/tags`)**: Multi-file queue uploads up to 100 MB with magic-byte validation across 14 formats (`.pdf`, `.docx`, `.pptx`, `.ppt`, `.txt`, `.png`, `.jpg`, `.jpeg`, `.mp3`, `.wav`, `.m4a`, `.mp4`, `.mov`, `.webm`), SHA-256 duplicate detection, inline `/preview`, `/download`, `/reprocess`, and organization filters.
-- **Extraction & Scanned-PDF OCR**: Page-level `pypdf` extraction with OCR fallback (`pytesseract` + `Pillow` or Gemini Vision), `python-docx` section parsing, `.pptx` slide text extraction, and Gemini multimodal audio/video transcription.
+- **Hardened Multimodal Upload & Organization (`/api/v1/lectures`, `/api/v1/subjects`, `/courses`, `/folders`, `/tags`)**: Multi-file queue uploads up to 100 MB with magic-byte validation across 14 formats (`.pdf`, `.docx`, `.pptx`, `.ppt`, `.txt`, `.png`, `.jpg`, `.jpeg`, `.mp3`, `.wav`, `.m4a`, `.mp4`, `.mov`, `.webm`), SHA-256 duplicate detection, inline `/preview`, `/download`, `/reprocess`, `/jobs` job history, and organization filters.
+- **Multimodal Extraction & Celery/Redis Queue**: `PyMuPDF` PDF text + table parsing + full-page raster OCR fallback (`pytesseract` + `Pillow` or Gemini Vision), `python-docx` paragraph + table parsing, `.pptx`/LibreOffice `.ppt` extraction, `ffmpeg` audio extraction & keyframe OCR + Whisper CLI / Gemini audio transcription, orchestrated via Celery + Redis (`processing_jobs` retry/stage tracking) with FastAPI `BackgroundTasks` fallback.
 - **Gemini AI Study Generation & Offline Fallback**: Generates executive summaries, key takeaways, hierarchical concept maps, flashcards, and quizzes tailored to the user's preferred explanation depth and quiz difficulty (with deterministic extractive fallback when `GEMINI_API_KEY` is unset).
 - **Hybrid RAG AI Tutor (`/api/v1/tutor`)**: Overlapping lecture chunking, Gemini embeddings, and user-isolated hybrid semantic + lexical retrieval returning cited answers (`lectureId`, `lectureTitle`, `reference`).
 - **Spaced Repetition, Quizzes, Dashboard & Analytics (`/api/v1/flashcards`, `/api/v1/quizzes`, `/api/v1/dashboard`, `/api/v1/progress`)**: Server-side SM-2 scheduling, server-graded practice checks & exam submissions, personalized dashboard KPIs with daily study goals, and 7-day progress charts.
@@ -17,7 +17,7 @@ Lecture-to-Life is an AI-powered learning companion that transforms lecture docu
 - `frontend/` — Next.js App Router SaaS workspace (landing page, auth pages, dashboard, lectures, materials library, AI notes, flashcards, quizzes, AI tutor, mind maps, planner, progress analytics, settings)
 - `docs/` — Architecture, database schema, API docs, development log, and exported `openapi.json`
 - `scripts/` — OpenAPI export utility (`export_openapi.py`)
-- `docker-compose.yml` — Local PostgreSQL + FastAPI stack
+- `docker-compose.yml` — Local PostgreSQL (`pgvector`), Redis, FastAPI, and Celery worker stack
 
 ## Quick Start
 

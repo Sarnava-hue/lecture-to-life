@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
+  AlertTriangle,
   ArrowLeft,
   BookOpen,
   BookX,
@@ -13,6 +14,7 @@ import {
   Layers,
   Loader2,
   MessageCircle,
+  RefreshCw,
   Upload,
 } from "lucide-react";
 import LectureDetailTabs from "@/components/lectures/LectureDetailTabs";
@@ -20,10 +22,16 @@ import MaterialPreviewDialog from "@/components/lectures/MaterialPreviewDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { isMockModeEnabled } from "@/lib/api-client";
+import { extractApiErrorMessage, isMockModeEnabled } from "@/lib/api-client";
 import { flashcardsData, lecturesData } from "@/lib/mock-data";
-import { fetchFlashcards, fetchLectureById } from "@/lib/services/study-service";
-import type { Flashcard, Lecture } from "@/types/study";
+import {
+  fetchFlashcards,
+  fetchLectureById,
+  fetchLectureJobs,
+  fetchLectureStatus,
+  reprocessLecture,
+} from "@/lib/services/study-service";
+import type { Flashcard, Lecture, ProcessingJob } from "@/types/study";
 
 export default function LectureDetailPage() {
   const params = useParams<{ id: string }>();
@@ -36,8 +44,25 @@ export default function LectureDetailPage() {
   const [lectureFlashcards, setLectureFlashcards] = useState<Flashcard[]>(() =>
     mockMode ? flashcardsData.filter((card) => card.lectureId === id) : []
   );
+  const [jobs, setJobs] = useState<ProcessingJob[]>([]);
   const [loading, setLoading] = useState(!mockMode);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [actionError, setActionError] = useState("");
+
+  const reloadSession = useCallback(async () => {
+    if (mockMode || !id) {
+      return;
+    }
+    const [loadedLecture, loadedCards, loadedJobs] = await Promise.all([
+      fetchLectureById(id),
+      fetchFlashcards(id),
+      fetchLectureJobs(id).catch(() => [] as ProcessingJob[]),
+    ]);
+    setLecture(loadedLecture);
+    setLectureFlashcards(loadedCards);
+    setJobs(loadedJobs);
+  }, [id, mockMode]);
 
   useEffect(() => {
     if (mockMode || !id) {
@@ -45,11 +70,16 @@ export default function LectureDetailPage() {
     }
 
     let cancelled = false;
-    void Promise.all([fetchLectureById(id), fetchFlashcards(id)])
-      .then(([loadedLecture, loadedCards]) => {
+    void Promise.all([
+      fetchLectureById(id),
+      fetchFlashcards(id),
+      fetchLectureJobs(id).catch(() => [] as ProcessingJob[]),
+    ])
+      .then(([loadedLecture, loadedCards, loadedJobs]) => {
         if (!cancelled) {
           setLecture(loadedLecture);
           setLectureFlashcards(loadedCards);
+          setJobs(loadedJobs);
         }
       })
       .catch(() => {
@@ -67,6 +97,66 @@ export default function LectureDetailPage() {
       cancelled = true;
     };
   }, [id, mockMode]);
+
+  const activeStatus = lecture?.status;
+  useEffect(() => {
+    if (
+      mockMode ||
+      !id ||
+      (activeStatus !== "pending" && activeStatus !== "processing")
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setInterval(() => {
+      void fetchLectureStatus(id)
+        .then((statusRes) => {
+          if (cancelled) {
+            return;
+          }
+          if (statusRes.status === "ready" || statusRes.status === "failed") {
+            void reloadSession();
+          } else {
+            setLecture((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    status: statusRes.status,
+                    processingStage: statusRes.stage ?? prev.processingStage,
+                    processingAttempts:
+                      statusRes.attempts ?? prev.processingAttempts,
+                  }
+                : prev
+            );
+          }
+        })
+        .catch(() => {
+          // Keep polling until next tick.
+        });
+    }, 2500);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [activeStatus, id, mockMode, reloadSession]);
+
+  async function handleRetry() {
+    if (!lecture) {
+      return;
+    }
+    setRetrying(true);
+    setActionError("");
+    try {
+      await reprocessLecture(lecture.id);
+      await reloadSession();
+    } catch (err) {
+      setActionError(extractApiErrorMessage(err).message);
+    } finally {
+      setRetrying(false);
+    }
+  }
 
   if (loading) {
     return (
@@ -115,6 +205,8 @@ export default function LectureDetailPage() {
     );
   }
 
+  const latestJob = jobs[0] ?? lecture.latestJob ?? null;
+
   return (
     <div className="space-y-6">
       <div>
@@ -142,11 +234,24 @@ export default function LectureDetailPage() {
                 <Badge variant="outline" className="uppercase">
                   {lecture.sourceType}
                 </Badge>
+                <Badge
+                  variant={lecture.status === "failed" ? "destructive" : "secondary"}
+                  className="capitalize"
+                >
+                  {lecture.status === "pending" ? "Queued" : lecture.status}
+                </Badge>
 
                 <span className="flex items-center gap-1">
                   <Clock3 size={15} />
                   {lecture.duration}
                 </span>
+
+                {latestJob && (
+                  <span className="text-xs text-muted-foreground">
+                    {latestJob.queueBackend} · stage: {latestJob.stage} · attempt{" "}
+                    {latestJob.attempts}/{latestJob.maxAttempts}
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -160,6 +265,20 @@ export default function LectureDetailPage() {
             >
               <Eye size={15} />
               Preview
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={
+                retrying ||
+                lecture.status === "pending" ||
+                lecture.status === "processing"
+              }
+              onClick={() => void handleRetry()}
+            >
+              <RefreshCw size={15} className={retrying ? "animate-spin" : ""} />
+              {lecture.status === "failed" ? "Retry" : "Reprocess"}
             </Button>
             <Button
               render={<Link href={`/flashcards?lectureId=${lecture.id}`} />}
@@ -190,6 +309,54 @@ export default function LectureDetailPage() {
           </div>
         </div>
       </div>
+
+      {(lecture.status === "pending" || lecture.status === "processing") && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-foreground">
+          <div className="flex items-center gap-2.5">
+            <Loader2 size={16} className="animate-spin text-primary" />
+            <span>
+              {lecture.status === "pending"
+                ? "Lecture is queued for background extraction."
+                : `Processing stage: ${lecture.processingStage || "extracting"}.`}
+            </span>
+          </div>
+          {latestJob && (
+            <span className="text-xs text-muted-foreground">
+              Attempt {latestJob.attempts}/{latestJob.maxAttempts} ({latestJob.progress}%)
+            </span>
+          )}
+        </div>
+      )}
+
+      {lecture.status === "failed" && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle size={16} />
+            <span>
+              {lecture.errorMessage || "Lecture extraction failed on the server."}
+            </span>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={retrying}
+            onClick={() => void handleRetry()}
+          >
+            <RefreshCw size={14} className={retrying ? "animate-spin" : ""} />
+            Retry Processing
+          </Button>
+        </div>
+      )}
+
+      {actionError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+        >
+          {actionError}
+        </div>
+      )}
 
       <LectureDetailTabs lecture={lecture} flashcards={lectureFlashcards} />
 

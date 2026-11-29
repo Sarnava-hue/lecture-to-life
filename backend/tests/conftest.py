@@ -96,6 +96,7 @@ def client(
         "session_factory",
         "upload_dir",
         "gemini_client",
+        "celery_sender",
         "password_reset_notifier",
         "rate_limit_enabled",
         "auth_rate_limit_requests",

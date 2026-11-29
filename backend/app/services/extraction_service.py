@@ -1,13 +1,17 @@
 import io
+import json
 import logging
 import re
 import shutil
+import subprocess
+import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
 
 import docx
+import pymupdf
 import pytesseract
 from PIL import Image
 from pypdf import PdfReader
@@ -16,6 +20,40 @@ from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 _MAX_PPTX_SLIDE_XML_BYTES = 2 * 1024 * 1024
+
+
+def _resolve_binary(configured: str, fallback_names: tuple[str, ...]) -> str | None:
+    """Resolve an executable binary from explicit setting or PATH."""
+    if configured and configured.strip():
+        candidate = configured.strip()
+        if Path(candidate).exists():
+            return candidate
+        resolved = shutil.which(candidate)
+        if resolved:
+            return resolved
+    for name in fallback_names:
+        resolved = shutil.which(name)
+        if resolved:
+            return resolved
+    return None
+
+
+def _format_timestamp(seconds: float) -> str:
+    total = max(0, int(round(seconds)))
+    mins, secs = divmod(total, 60)
+    hours, mins = divmod(mins, 60)
+    if hours:
+        return f"{hours:02d}:{mins:02d}:{secs:02d}"
+    return f"{mins:02d}:{secs:02d}"
+
+
+def _format_duration_seconds(total_seconds: float | None) -> str | None:
+    if total_seconds is None or total_seconds <= 0:
+        return None
+    if total_seconds < 60:
+        return f"{max(1, round(total_seconds))} sec"
+    minutes = max(1, round(total_seconds / 60))
+    return f"{minutes} min"
 
 
 def _run_ocr_on_bytes(
@@ -53,6 +91,59 @@ def _run_ocr_on_bytes(
     return text.strip()
 
 
+def _extract_pdf_page_tables(page: Any) -> list[str]:
+    """Extract readable Markdown-style rows for tables detected on a PyMuPDF page."""
+    if not hasattr(page, "find_tables"):
+        return []
+    try:
+        table_finder = page.find_tables()
+        tables = list(getattr(table_finder, "tables", []) or [])
+    except Exception as exc:
+        logger.debug("PDF table detection skipped on page: %s", exc)
+        return []
+
+    formatted: list[str] = []
+    for table in tables:
+        try:
+            rows = table.extract() or []
+        except Exception:
+            continue
+        cleaned_rows: list[str] = []
+        for row in rows:
+            if not row:
+                continue
+            cells = [
+                re.sub(r"\s+", " ", str(cell or "")).strip() for cell in row
+            ]
+            if any(cells):
+                cleaned_rows.append(" | ".join(cells))
+        if cleaned_rows:
+            formatted.append("\n".join(cleaned_rows))
+    return formatted
+
+
+def _ocr_pdf_page_fallback(
+    pymupdf_page: Any,
+    pypdf_page: Any | None = None,
+    gemini_client: Any = None,
+) -> str:
+    """Render full PDF page via PyMuPDF for OCR, with embedded-image fallback."""
+    try:
+        pixmap = pymupdf_page.get_pixmap(dpi=180, alpha=False)
+        png_bytes = pixmap.tobytes("png")
+        rendered_text = _run_ocr_on_bytes(
+            png_bytes, mime_type="image/png", gemini_client=gemini_client
+        )
+        if rendered_text:
+            return rendered_text
+    except Exception as exc:
+        logger.warning("PyMuPDF page raster OCR failed: %s", exc)
+
+    if pypdf_page is not None:
+        return _ocr_pdf_page_images(pypdf_page, gemini_client=gemini_client)
+    return ""
+
+
 def _ocr_pdf_page_images(page: Any, gemini_client: Any = None) -> str:
     """Attempt OCR on embedded page images when a PDF page lacks a text layer."""
     try:
@@ -70,7 +161,9 @@ def _ocr_pdf_page_images(page: Any, gemini_client: Any = None) -> str:
             continue
         name = str(getattr(image_file, "name", "")).lower()
         mime_type = "image/jpeg" if name.endswith((".jpg", ".jpeg")) else "image/png"
-        text = _run_ocr_on_bytes(data, mime_type=mime_type, gemini_client=gemini_client)
+        text = _run_ocr_on_bytes(
+            data, mime_type=mime_type, gemini_client=gemini_client
+        )
         if text:
             extracted_parts.append(text)
 
@@ -80,10 +173,58 @@ def _ocr_pdf_page_images(page: Any, gemini_client: Any = None) -> str:
 def _extract_pdf_segments(
     file_path: Path, lecture_id: int, gemini_client: Any = None
 ) -> tuple[str, list[dict[str, Any]], str]:
-    reader = PdfReader(str(file_path))
     pages_text: list[str] = []
     segments: list[dict[str, Any]] = []
 
+    try:
+        with pymupdf.open(str(file_path)) as pdf_doc:
+            page_count = len(pdf_doc)
+            for index, page in enumerate(pdf_doc, start=1):
+                text = (page.get_text("text") or "").strip()
+
+                table_blocks = _extract_pdf_page_tables(page)
+                if table_blocks:
+                    new_tables = [
+                        block for block in table_blocks if block not in text
+                    ]
+                    if new_tables:
+                        table_text = "\n\n".join(
+                            f"[Table]\n{block}" for block in new_tables
+                        )
+                        text = (
+                            f"{text}\n\n{table_text}".strip()
+                            if text
+                            else table_text
+                        )
+
+                if len(text) < 20:
+                    ocr_text = _ocr_pdf_page_fallback(
+                        page, gemini_client=gemini_client
+                    )
+                    if ocr_text:
+                        text = f"{text}\n{ocr_text}".strip() if text else ocr_text
+
+                if text:
+                    pages_text.append(text)
+                    segments.append(
+                        {
+                            "id": f"{lecture_id}-p{index}",
+                            "label": f"Page {index}",
+                            "reference": f"Page {index}",
+                            "text": text,
+                        }
+                    )
+
+        duration = f"{page_count} page" if page_count == 1 else f"{page_count} pages"
+        return "\n\n".join(pages_text), segments, duration
+    except Exception as exc:
+        logger.warning(
+            "PyMuPDF extraction failed for %s; falling back to pypdf: %s",
+            file_path.name,
+            exc,
+        )
+
+    reader = PdfReader(str(file_path))
     for index, page in enumerate(reader.pages, start=1):
         text = (page.extract_text() or "").strip()
         if len(text) < 20:
@@ -130,6 +271,15 @@ def _extract_docx_segments(
 
     if current_lines:
         sections.append((current_heading, current_lines))
+
+    for t_index, table in enumerate(document.tables, start=1):
+        table_lines: list[str] = []
+        for row in table.rows:
+            cells = [re.sub(r"\s+", " ", cell.text).strip() for cell in row.cells]
+            if any(cells):
+                table_lines.append(" | ".join(cells))
+        if table_lines:
+            sections.append((f"Table {t_index}", table_lines))
 
     segments: list[dict[str, Any]] = []
     full_parts: list[str] = []
@@ -202,10 +352,44 @@ def _extract_pptx_segments(
 def _extract_ppt_segments(
     file_path: Path, lecture_id: int
 ) -> tuple[str, list[dict[str, Any]], str]:
+    soffice = _resolve_binary("", ("soffice", "libreoffice"))
+    if soffice:
+        try:
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                proc = subprocess.run(
+                    [
+                        soffice,
+                        "--headless",
+                        "--convert-to",
+                        "pptx",
+                        "--outdir",
+                        tmp_dir,
+                        str(file_path),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=90,
+                    check=False,
+                )
+                converted = Path(tmp_dir) / f"{file_path.stem}.pptx"
+                if proc.returncode == 0 and converted.exists():
+                    return _extract_pptx_segments(converted, lecture_id)
+        except Exception as exc:
+            logger.warning("LibreOffice .ppt conversion failed: %s", exc)
+
     raw_bytes = file_path.read_bytes()
     ascii_runs = re.findall(rb"[A-Za-z0-9][A-Za-z0-9 ,.;:()'\-/]{12,}", raw_bytes)
-    lines = [run.decode("latin-1", errors="ignore").strip() for run in ascii_runs[:200]]
-    cleaned = "\n".join(dict.fromkeys(line for line in lines if len(line) > 15))
+    utf16_runs = re.findall(
+        rb"(?:[A-Za-z0-9 ,.;:()'\-/]\x00){10,}", raw_bytes
+    )
+
+    lines: list[str] = [
+        run.decode("utf-16-le", errors="ignore").strip() for run in utf16_runs[:200]
+    ] + [run.decode("latin-1", errors="ignore").strip() for run in ascii_runs[:200]]
+
+    cleaned = "\n".join(
+        dict.fromkeys(line for line in lines if len(line) > 15)
+    )
 
     if not cleaned:
         fallback = (
@@ -289,6 +473,285 @@ def _extract_txt_segments(
     return raw_text, segments, f"{est_minutes} min read"
 
 
+def _probe_media_duration(file_path: Path) -> str | None:
+    ffprobe_bin = _resolve_binary("", ("ffprobe",))
+    if not ffprobe_bin:
+        return None
+    try:
+        proc = subprocess.run(
+            [
+                ffprobe_bin,
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(file_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return _format_duration_seconds(float(proc.stdout.strip()))
+    except Exception as exc:
+        logger.debug("ffprobe duration lookup skipped: %s", exc)
+    return None
+
+
+def _extract_audio_track_with_ffmpeg(
+    video_path: Path, out_wav: Path, ffmpeg_bin: str
+) -> bool:
+    """Demux mono 16kHz WAV audio from a video lecture for Whisper/Gemini transcription."""
+    try:
+        proc = subprocess.run(
+            [
+                ffmpeg_bin,
+                "-y",
+                "-i",
+                str(video_path),
+                "-vn",
+                "-acodec",
+                "pcm_s16le",
+                "-ar",
+                "16000",
+                "-ac",
+                "1",
+                str(out_wav),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+        )
+        return proc.returncode == 0 and out_wav.exists() and out_wav.stat().st_size > 0
+    except Exception as exc:
+        logger.warning("ffmpeg audio extraction failed for %s: %s", video_path.name, exc)
+        return False
+
+
+def _extract_keyframes_with_ffmpeg(
+    video_path: Path,
+    out_dir: Path,
+    ffmpeg_bin: str,
+    max_frames: int = 4,
+) -> list[Path]:
+    """Sample periodic keyframes from a lecture video for slide/board OCR."""
+    pattern = out_dir / "frame_%03d.png"
+    try:
+        proc = subprocess.run(
+            [
+                ffmpeg_bin,
+                "-y",
+                "-i",
+                str(video_path),
+                "-vf",
+                "fps=1/30",
+                "-frames:v",
+                str(max_frames),
+                str(pattern),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return []
+        return sorted(out_dir.glob("frame_*.png"))
+    except Exception as exc:
+        logger.warning("ffmpeg keyframe sampling failed for %s: %s", video_path.name, exc)
+        return []
+
+
+def _transcribe_with_whisper_cli(
+    audio_path: Path,
+    lecture_id: int,
+    out_dir: Path,
+) -> tuple[str, list[dict[str, Any]], str] | None:
+    """Run local Whisper CLI if configured/installed and return timestamped segments."""
+    whisper_bin = _resolve_binary(settings.WHISPER_CLI_PATH, ("whisper",))
+    if not whisper_bin:
+        return None
+
+    try:
+        proc = subprocess.run(
+            [
+                whisper_bin,
+                str(audio_path),
+                "--model",
+                settings.WHISPER_MODEL or "base",
+                "--output_format",
+                "json",
+                "--output_dir",
+                str(out_dir),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
+        json_path = out_dir / f"{audio_path.stem}.json"
+        if proc.returncode != 0 or not json_path.exists():
+            return None
+
+        payload = json.loads(json_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        logger.warning("Whisper CLI transcription failed: %s", exc)
+        return None
+
+    raw_segments = list(payload.get("segments") or [])
+    language = str(payload.get("language") or "").strip()
+    segments: list[dict[str, Any]] = []
+    full_parts: list[str] = []
+    max_end = 0.0
+
+    for idx, seg in enumerate(raw_segments, start=1):
+        text = str(seg.get("text") or "").strip()
+        if not text:
+            continue
+        start_s = float(seg.get("start") or 0.0)
+        end_s = float(seg.get("end") or start_s)
+        max_end = max(max_end, end_s)
+        ref = f"{_format_timestamp(start_s)}–{_format_timestamp(end_s)}"
+        label = (
+            f"Segment {idx} ({language})" if language else f"Segment {idx}"
+        )
+        full_parts.append(f"[{ref}] {text}")
+        segments.append(
+            {
+                "id": f"{lecture_id}-w{idx}",
+                "label": label,
+                "reference": ref,
+                "text": text,
+            }
+        )
+
+    if not segments:
+        plain = str(payload.get("text") or "").strip()
+        if plain:
+            segments.append(
+                {
+                    "id": f"{lecture_id}-w1",
+                    "label": f"Transcript ({language})" if language else "Transcript",
+                    "reference": "00:00",
+                    "text": plain,
+                }
+            )
+            full_parts.append(plain)
+
+    duration = _format_duration_seconds(max_end) or "Audio"
+    return "\n\n".join(full_parts), segments, duration
+
+
+def _extract_audio_or_video_segments(
+    file_path: Path,
+    source_type: str,
+    lecture_id: int,
+    content_type: str = "",
+    gemini_client: Any = None,
+) -> tuple[str, list[dict[str, Any]], str]:
+    probed_duration = _probe_media_duration(file_path)
+    ffmpeg_bin = _resolve_binary(settings.FFMPEG_PATH, ("ffmpeg",))
+    has_gemini = gemini_client is not None or bool(settings.GEMINI_API_KEY.strip())
+
+    transcript_text = ""
+    segments: list[dict[str, Any]] = []
+    duration = probed_duration or ""
+
+    with tempfile.TemporaryDirectory() as tmp_dir_str:
+        tmp_dir = Path(tmp_dir_str)
+        audio_input_path = file_path
+        audio_mime = content_type
+
+        if source_type == "video" and ffmpeg_bin:
+            extracted_wav = tmp_dir / f"{file_path.stem}.wav"
+            if _extract_audio_track_with_ffmpeg(file_path, extracted_wav, ffmpeg_bin):
+                audio_input_path = extracted_wav
+                audio_mime = "audio/wav"
+
+        whisper_dir = tmp_dir / "whisper"
+        whisper_dir.mkdir(exist_ok=True)
+        whisper_result = _transcribe_with_whisper_cli(
+            audio_input_path, lecture_id=lecture_id, out_dir=whisper_dir
+        )
+        if whisper_result is not None:
+            transcript_text, segments, w_duration = whisper_result
+            duration = probed_duration or w_duration
+        elif has_gemini:
+            from app.services.gemini_service import transcribe_audio_with_gemini
+
+            g_text, g_segments, g_duration = transcribe_audio_with_gemini(
+                file_path=audio_input_path,
+                lecture_id=lecture_id,
+                content_type=audio_mime,
+                client=gemini_client,
+            )
+            transcript_text = g_text
+            segments = g_segments
+            duration = probed_duration or g_duration
+
+        if source_type == "video" and ffmpeg_bin:
+            frames_dir = tmp_dir / "frames"
+            frames_dir.mkdir(exist_ok=True)
+            keyframes = _extract_keyframes_with_ffmpeg(
+                file_path, frames_dir, ffmpeg_bin
+            )
+            for idx, frame_path in enumerate(keyframes, start=1):
+                frame_text = _run_ocr_on_bytes(
+                    frame_path.read_bytes(),
+                    mime_type="image/png",
+                    gemini_client=gemini_client,
+                )
+                if frame_text and frame_text not in transcript_text:
+                    timestamp_ref = _format_timestamp((idx - 1) * 30)
+                    segments.append(
+                        {
+                            "id": f"{lecture_id}-vf{idx}",
+                            "label": f"Slide Frame {idx}",
+                            "reference": timestamp_ref,
+                            "text": frame_text,
+                        }
+                    )
+                    transcript_text = (
+                        f"{transcript_text}\n\n[Slide Frame {timestamp_ref}]\n{frame_text}".strip()
+                        if transcript_text
+                        else frame_text
+                    )
+
+    if segments:
+        final_duration = duration or (
+            "Video" if source_type == "video" else "Audio"
+        )
+        return transcript_text, segments, final_duration
+
+    label = (
+        "Video Recording Uploaded"
+        if source_type == "video"
+        else "Audio Recording Uploaded"
+    )
+    fallback_duration = duration or (
+        "Video uploaded" if source_type == "video" else "Audio uploaded"
+    )
+    return (
+        "",
+        [
+            {
+                "id": f"{lecture_id}-a1",
+                "label": label,
+                "reference": "00:00",
+                "text": (
+                    "Recording stored. Install Whisper CLI or configure GEMINI_API_KEY "
+                    "to transcribe speech into timestamped lecture segments."
+                ),
+            }
+        ],
+        fallback_duration,
+    )
+
+
 def extract_lecture_content(
     file_path: Path,
     source_type: str,
@@ -326,35 +789,12 @@ def extract_lecture_content(
         return _extract_txt_segments(file_path, lecture_id)
 
     if source_type in {"audio", "video"}:
-        if gemini_client is not None or settings.GEMINI_API_KEY.strip():
-            from app.services.gemini_service import transcribe_audio_with_gemini
-
-            return transcribe_audio_with_gemini(
-                file_path=file_path,
-                lecture_id=lecture_id,
-                content_type=content_type,
-                client=gemini_client,
-            )
-        label = (
-            "Video Recording Uploaded"
-            if source_type == "video"
-            else "Audio Recording Uploaded"
-        )
-        duration_label = "Video uploaded" if source_type == "video" else "Audio uploaded"
-        return (
-            "",
-            [
-                {
-                    "id": f"{lecture_id}-a1",
-                    "label": label,
-                    "reference": "00:00",
-                    "text": (
-                        "Recording stored. Configure GEMINI_API_KEY to transcribe speech "
-                        "into timestamped lecture segments."
-                    ),
-                }
-            ],
-            duration_label,
+        return _extract_audio_or_video_segments(
+            file_path=file_path,
+            source_type=source_type,
+            lecture_id=lecture_id,
+            content_type=content_type,
+            gemini_client=gemini_client,
         )
 
     return "", [], "—"

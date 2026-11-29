@@ -1,4 +1,23 @@
-export type LectureStatus = "ready" | "processing" | "failed";
+export type LectureStatus = "pending" | "ready" | "processing" | "failed";
+
+export interface ProcessingJob {
+  id: string;
+  lectureId: string;
+  jobType: string;
+  status: LectureStatus;
+  stage: string;
+  progress: number;
+  attempts: number;
+  maxAttempts: number;
+  queueBackend: string;
+  celeryTaskId?: string | null;
+  errorMessage?: string | null;
+  details?: Record<string, unknown>;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
 
 export type LectureSourceType =
   | "pdf"
@@ -50,6 +69,9 @@ export interface Lecture {
   duration: string;
   status: LectureStatus;
   errorMessage?: string | null;
+  processingStage?: string | null;
+  processingAttempts?: number;
+  latestJob?: ProcessingJob | null;
   sourceType: LectureSourceType;
   uploadedAt: string;
   summary: string;

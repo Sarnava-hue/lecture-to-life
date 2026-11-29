@@ -39,7 +39,8 @@ Auth endpoints enforce sliding-window rate limiting (`429 Too Many Requests`).
 | `POST` | `/api/v1/lectures/upload` | `multipart/form-data`: `file`, `title`, `subject`, `targets`, `subject_id?`, `course_id?`, `folder_id?`, `tags?`, `allow_duplicate?` | `201 UploadLectureResponse` | Streams & checks magic bytes across 14 formats + SHA-256 duplicate detection (`409`) |
 | `GET` | `/api/v1/lectures/{id}` | — | `200 Lecture` | Includes `segments`, `summary`, `keyTakeaways`, `conceptNodes`, `conceptEdges`, organization & counts |
 | `PATCH` | `/api/v1/lectures/{id}` | `{ title?, subject?, subjectId?, courseId?, folderId?, tags?, isArchived? }` | `200 Lecture` | Updates material organization & tags |
-| `GET` | `/api/v1/lectures/{id}/status` | — | `200 LectureStatusResponse` | `{ lecture_id, status, progress, error }` |
+| `GET` | `/api/v1/lectures/{id}/status` | — | `200 LectureStatusResponse` | `{ lecture_id, status, progress, error, job_id, stage, attempts, max_attempts, queue_backend }` |
+| `GET` | `/api/v1/lectures/{id}/jobs` | `?limit=20` | `200 ProcessingJobResponse[]` | Lists persistent background extraction & reprocess jobs |
 | `GET` | `/api/v1/lectures/{id}/download` | — | `200 FileResponse` | Downloads original uploaded file |
 | `GET` | `/api/v1/lectures/{id}/preview` | — | `200 FileResponse` | Inline authenticated preview stream (`nosniff`) |
 | `POST` | `/api/v1/lectures/{id}/reprocess` | Optional `{ targets? }` | `202 UploadLectureResponse` | Re-runs extraction, chunking & AI generation |

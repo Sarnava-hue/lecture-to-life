@@ -47,3 +47,11 @@
 - Added rollback + alert error handling in `FlashcardStudio.tsx`, history error banners in `TutorWorkspace.tsx`, and unique list keys in `LectureDetailTabs.tsx` / `QuizStudio.tsx`.
 - Wired `User` preferences (`preferred_explanation_level`, `preferred_quiz_difficulty`, `daily_cards_goal`, `daily_study_minutes_goal`) into lecture generation, RAG tutor prompts, and live `Daily Study Goals` tracking on `/dashboard`.
 - Synced `README.md` and added PostgreSQL Alembic migration verification (`alembic upgrade head && alembic check`) to `.github/workflows/backend-ci.yml`.
+
+## Step 3 (Phase 5) — Reliable Multimodal Extraction Engine & Background Queue
+
+- Added `processing_jobs` table (`b2c3d4e5f6a1`) tracking `pending`, `processing`, `ready`, and `failed` states, pipeline stages (`queued`, `extracting`, `chunking`, `generating`, `completed`, `retrying`, `failed`), attempt counts, queue backend (`celery` vs. `background`), and errors.
+- Implemented `backend/app/worker.py` (`celery_app`, `process_lecture_task`, `dispatch_lecture_job`) with Redis broker health detection, exponential retry/backoff, and automatic FastAPI `BackgroundTasks` fallback.
+- Added `GET /api/v1/lectures/{id}/jobs` and expanded `GET /api/v1/lectures/{id}/status` and `LectureResponse` with `latestJob`, `processingStage`, and `processingAttempts`.
+- Upgraded `extraction_service.py` with `PyMuPDF` table extraction + full-page raster OCR fallback, `python-docx` table extraction, LibreOffice/`.ppt` UTF-16LE handling, and `ffmpeg` audio track extraction + keyframe OCR + Whisper CLI hook alongside Gemini transcription fallback.
+- Updated `docker-compose.yml` (`pgvector/pgvector:pg16`, `redis:7-alpine`, `worker` service) and frontend status/retry UI across `LectureUploader.tsx`, `LectureLibrary.tsx`, `Navbar.tsx`, `/materials`, and `/lectures/[id]`.

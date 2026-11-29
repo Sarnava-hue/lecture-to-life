@@ -104,8 +104,8 @@ class Document(Base):
 
     status: Mapped[str] = mapped_column(
         String(50),
-        default="processing",
-        server_default="processing",
+        default="pending",
+        server_default="pending",
         nullable=False,
     )
 
@@ -213,4 +213,10 @@ class Document(Base):
         "Quiz",
         back_populates="document",
         cascade="all, delete-orphan",
+    )
+    processing_jobs = relationship(
+        "ProcessingJob",
+        back_populates="document",
+        cascade="all, delete-orphan",
+        order_by="ProcessingJob.id.desc()",
     )

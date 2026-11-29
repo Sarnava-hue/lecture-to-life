@@ -59,6 +59,9 @@ interface QueuedFileItem {
   title: string;
   progress: number;
   status: ItemStatus;
+  stage?: string;
+  attempts?: number;
+  maxAttempts?: number;
   error: string;
   lectureId: string | null;
   duplicateLectureId?: string;
@@ -344,15 +347,21 @@ export default function LectureUploader() {
       updateItem(item.localId, {
         lectureId: uploadRes.lecture_id,
         status: "processing",
+        stage: uploadRes.status === "pending" ? "queued" : "processing",
         progress: 88,
       });
 
       const finalStatus = await pollLectureStatus(uploadRes.lecture_id, {
         signal: controller.signal,
         onTick: (tick) => {
-          if (typeof tick.progress === "number") {
-            updateItem(item.localId, { progress: tick.progress });
-          }
+          updateItem(item.localId, {
+            ...(typeof tick.progress === "number"
+              ? { progress: tick.progress }
+              : {}),
+            stage: tick.stage ?? (tick.status === "pending" ? "queued" : undefined),
+            attempts: tick.attempts ?? undefined,
+            maxAttempts: tick.max_attempts ?? undefined,
+          });
         },
       });
 
@@ -685,7 +694,13 @@ export default function LectureUploader() {
                             <Loader2 size={13} className="animate-spin text-primary" />
                             {item.status === "uploading"
                               ? `Uploading (${item.progress}%)...`
-                              : "Extracting & generating study materials..."}
+                              : item.stage
+                                ? `Stage: ${item.stage}${
+                                    item.attempts && item.maxAttempts
+                                      ? ` (attempt ${item.attempts}/${item.maxAttempts})`
+                                      : ""
+                                  }...`
+                                : "Extracting & generating study materials..."}
                           </p>
                         </div>
                       )}

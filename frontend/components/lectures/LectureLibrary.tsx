@@ -47,6 +47,7 @@ import { deleteLecture, fetchLectures } from "@/lib/services/study-service";
 import type { Lecture, LectureSourceType, LectureStatus } from "@/types/study";
 
 const statusLabel: Record<LectureStatus, string> = {
+  pending: "Queued",
   ready: "Ready",
   processing: "Processing",
   failed: "Failed",
@@ -265,8 +266,24 @@ export default function LectureLibrary() {
                     <Badge variant="outline" className="uppercase">
                       {lecture.sourceType}
                     </Badge>
-                    <Badge variant="secondary">
+                    <Badge
+                      variant={
+                        lecture.status === "failed"
+                          ? "destructive"
+                          : "secondary"
+                      }
+                      title={
+                        lecture.processingStage
+                          ? `Stage: ${lecture.processingStage}`
+                          : undefined
+                      }
+                    >
                       {statusLabel[lecture.status]}
+                      {(lecture.status === "pending" ||
+                        lecture.status === "processing") &&
+                      lecture.processingStage
+                        ? ` · ${lecture.processingStage}`
+                        : ""}
                     </Badge>
                   </div>
                 </div>

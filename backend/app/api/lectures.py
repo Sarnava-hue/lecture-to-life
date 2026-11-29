@@ -27,24 +27,28 @@ from app.db.dependencies import get_db
 from app.db.session import SessionLocal
 from app.models.document import Document
 from app.models.organization import Course, Folder, Subject, Tag
+from app.models.processing_job import ProcessingJob
 from app.models.user import User
 from app.schemas.document import (
     ALLOWED_GENERATION_TARGETS,
     GenerationTarget,
     LectureResponse,
     LectureStatusResponse,
+    ProcessingJobResponse,
     UpdateLectureRequest,
     UploadLectureResponse,
     document_to_lecture_response,
+    normalize_lecture_status,
+    processing_job_to_response,
 )
 from app.services.analytics_service import get_lecture_counts
-from app.services.lecture_processor import process_lecture_background
 from app.utils.file_utils import (
     delete_stored_file,
     resolve_safe_stored_path,
     save_validated_upload,
     validate_upload_metadata,
 )
+from app.worker import dispatch_lecture_job
 
 router = APIRouter(
     prefix="/api/v1/lectures",
@@ -185,6 +189,53 @@ def _validate_owned_organization_refs(
     return subject_obj, course_obj, folder_obj
 
 
+def _get_latest_jobs_map(
+    db: Session, doc_ids: list[int]
+) -> dict[int, ProcessingJob]:
+    """Load the most recent ProcessingJob row per document in one query."""
+    if not doc_ids:
+        return {}
+    rows = db.scalars(
+        select(ProcessingJob)
+        .where(ProcessingJob.document_id.in_(doc_ids))
+        .order_by(ProcessingJob.document_id.asc(), ProcessingJob.id.desc())
+    ).all()
+    latest: dict[int, ProcessingJob] = {}
+    for row in rows:
+        if row.document_id not in latest:
+            latest[row.document_id] = row
+    return latest
+
+
+def _enqueue_lecture_job(
+    *,
+    db: Session,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    document: Document,
+    job: ProcessingJob,
+    upload_dir: Path,
+) -> None:
+    """Dispatch a queued ProcessingJob and persist selected backend metadata."""
+    session_factory = getattr(request.app.state, "session_factory", SessionLocal)
+    gemini_client = getattr(request.app.state, "gemini_client", None)
+    celery_sender = getattr(request.app.state, "celery_sender", None)
+    queue_backend, celery_task_id, fallback_reason = dispatch_lecture_job(
+        lecture_id=document.id,
+        job_id=job.id,
+        background_tasks=background_tasks,
+        session_factory=session_factory,
+        upload_dir=upload_dir,
+        gemini_client=gemini_client,
+        celery_sender=celery_sender,
+    )
+    job.queue_backend = queue_backend
+    job.celery_task_id = celery_task_id
+    if fallback_reason:
+        job.details = {**(job.details or {}), "fallback_reason": fallback_reason}
+    db.commit()
+
+
 @router.get("", response_model=list[LectureResponse])
 def list_lectures(
     current_user: Annotated[User, Depends(get_current_user)],
@@ -245,12 +296,14 @@ def list_lectures(
 
     doc_ids = [doc.id for doc in documents]
     fc_counts, quiz_counts = get_lecture_counts(db, doc_ids)
+    latest_jobs = _get_latest_jobs_map(db, doc_ids)
 
     return [
         document_to_lecture_response(
             doc,
             flashcard_count=fc_counts.get(doc.id, 0),
             quiz_count=quiz_counts.get(doc.id, 0),
+            latest_job=latest_jobs.get(doc.id),
         )
         for doc in documents
     ]
@@ -350,12 +403,12 @@ async def upload_lecture(
         filename=original_filename[:255],
         content_type=(file.content_type or "application/octet-stream")[:100],
         source_type=spec.source_type,
-        duration="Processing...",
+        duration="Queued...",
         file_size=byte_size,
         file_hash=file_hash,
         storage_path=storage_path,
-        status="processing",
-        progress=10,
+        status="pending",
+        progress=0,
         targets=parsed_targets,
     )
     if parsed_tag_names:
@@ -363,27 +416,42 @@ async def upload_lecture(
 
     try:
         db.add(document)
+        db.flush()
+        job = ProcessingJob(
+            document_id=document.id,
+            user_id=current_user.id,
+            job_type="extraction",
+            status="pending",
+            stage="queued",
+            progress=0,
+            attempts=0,
+            max_attempts=max(1, settings.CELERY_TASK_MAX_RETRIES + 1),
+            queue_backend="background",
+            details={"targets": parsed_targets},
+        )
+        db.add(job)
         db.commit()
         db.refresh(document)
+        db.refresh(job)
     except Exception:
         db.rollback()
         if destination.exists():
             destination.unlink()
         raise
 
-    session_factory = getattr(request.app.state, "session_factory", SessionLocal)
-    gemini_client = getattr(request.app.state, "gemini_client", None)
-    background_tasks.add_task(
-        process_lecture_background,
-        document.id,
-        session_factory,
-        upload_dir,
-        gemini_client,
+    _enqueue_lecture_job(
+        db=db,
+        request=request,
+        background_tasks=background_tasks,
+        document=document,
+        job=job,
+        upload_dir=upload_dir,
     )
 
     return UploadLectureResponse(
         lecture_id=str(document.id),
-        status="processing",
+        status="pending",
+        job_id=str(job.id),
         message="Lecture uploaded and queued for processing.",
     )
 
@@ -397,10 +465,12 @@ def get_lecture(
     """Fetch full details for a single lecture owned by the authenticated user."""
     document = _get_owned_lecture_or_404(lecture_id, current_user.id, db)
     fc_counts, quiz_counts = get_lecture_counts(db, [document.id])
+    latest_jobs = _get_latest_jobs_map(db, [document.id])
     return document_to_lecture_response(
         document,
         flashcard_count=fc_counts.get(document.id, 0),
         quiz_count=quiz_counts.get(document.id, 0),
+        latest_job=latest_jobs.get(document.id),
     )
 
 
@@ -445,10 +515,12 @@ def update_lecture(
     db.commit()
     document = _get_owned_lecture_or_404(lecture_id, current_user.id, db)
     fc_counts, quiz_counts = get_lecture_counts(db, [document.id])
+    latest_jobs = _get_latest_jobs_map(db, [document.id])
     return document_to_lecture_response(
         document,
         flashcard_count=fc_counts.get(document.id, 0),
         quiz_count=quiz_counts.get(document.id, 0),
+        latest_job=latest_jobs.get(document.id),
     )
 
 
@@ -460,17 +532,37 @@ def get_lecture_status(
 ):
     """Poll processing status and progress for an uploaded lecture."""
     document = _get_owned_lecture_or_404(lecture_id, current_user.id, db)
-    normalized_status = (
-        document.status
-        if document.status in {"ready", "processing", "failed"}
-        else "ready"
-    )
+    latest_job = _get_latest_jobs_map(db, [document.id]).get(document.id)
+    normalized_status = normalize_lecture_status(document.status)
     return LectureStatusResponse(
         lecture_id=str(document.id),
         status=normalized_status,
         progress=document.progress,
         error=document.error_message,
+        job_id=str(latest_job.id) if latest_job else None,
+        stage=latest_job.stage if latest_job else None,
+        attempts=latest_job.attempts if latest_job else None,
+        max_attempts=latest_job.max_attempts if latest_job else None,
+        queue_backend=latest_job.queue_backend if latest_job else None,
     )
+
+
+@router.get("/{lecture_id}/jobs", response_model=list[ProcessingJobResponse])
+def list_lecture_jobs(
+    lecture_id: int,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    limit: int = Query(default=20, ge=1, le=50),
+):
+    """Return persistent extraction/reprocess job history for an owned lecture."""
+    document = _get_owned_lecture_or_404(lecture_id, current_user.id, db)
+    jobs = db.scalars(
+        select(ProcessingJob)
+        .where(ProcessingJob.document_id == document.id)
+        .order_by(ProcessingJob.id.desc())
+        .limit(limit)
+    ).all()
+    return [processing_job_to_response(job) for job in jobs]
 
 
 def _resolve_stored_file_or_404(
@@ -544,36 +636,51 @@ def reprocess_lecture(
 ):
     """Re-run extraction, chunking, and AI artifact generation for an existing lecture."""
     document = _get_owned_lecture_or_404(lecture_id, current_user.id, db)
-    if document.status == "processing":
+    if document.status in {"pending", "processing"}:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Lecture is already processing.",
+            detail="Lecture is already queued or processing.",
         )
 
     if payload and payload.targets is not None:
         document.targets = list(payload.targets)
 
-    document.status = "processing"
-    document.progress = 10
+    document.status = "pending"
+    document.progress = 0
     document.error_message = None
+
+    job = ProcessingJob(
+        document_id=document.id,
+        user_id=current_user.id,
+        job_type="reprocess",
+        status="pending",
+        stage="queued",
+        progress=0,
+        attempts=0,
+        max_attempts=max(1, settings.CELERY_TASK_MAX_RETRIES + 1),
+        queue_backend="background",
+        details={"targets": list(document.targets or [])},
+    )
+    db.add(job)
     db.commit()
+    db.refresh(job)
 
     upload_dir = getattr(
         request.app.state, "upload_dir", settings.upload_dir_path
     )
-    session_factory = getattr(request.app.state, "session_factory", SessionLocal)
-    gemini_client = getattr(request.app.state, "gemini_client", None)
-    background_tasks.add_task(
-        process_lecture_background,
-        document.id,
-        session_factory,
-        upload_dir,
-        gemini_client,
+    _enqueue_lecture_job(
+        db=db,
+        request=request,
+        background_tasks=background_tasks,
+        document=document,
+        job=job,
+        upload_dir=upload_dir,
     )
 
     return UploadLectureResponse(
         lecture_id=str(document.id),
-        status="processing",
+        status="pending",
+        job_id=str(job.id),
         message="Lecture queued for reprocessing.",
     )
 

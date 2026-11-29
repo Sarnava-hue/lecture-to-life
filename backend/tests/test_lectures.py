@@ -61,15 +61,20 @@ def test_upload_txt_lecture_and_poll_status(
     upload_data = upload_res.json()
     lecture_id = upload_data["lecture_id"]
     assert isinstance(lecture_id, str)
-    assert upload_data["status"] == "processing"
+    assert upload_data["status"] == "pending"
+    assert isinstance(upload_data["job_id"], str)
 
     status_res = client.get(
         f"/api/v1/lectures/{lecture_id}/status",
         headers=auth_headers,
     )
     assert status_res.status_code == 200
-    assert status_res.json()["status"] == "ready"
-    assert status_res.json()["progress"] == 100
+    status_data = status_res.json()
+    assert status_data["status"] == "ready"
+    assert status_data["progress"] == 100
+    assert status_data["stage"] == "completed"
+    assert status_data["attempts"] == 1
+    assert status_data["queue_backend"] == "background"
 
     detail_res = client.get(
         f"/api/v1/lectures/{lecture_id}",
@@ -250,12 +255,31 @@ def test_download_and_reprocess_lecture(
         json={"targets": ["summary", "flashcards", "quiz", "conceptMap"]},
     )
     assert reprocess_res.status_code == 202
-    assert reprocess_res.json()["status"] == "processing"
+    assert reprocess_res.json()["status"] == "pending"
+    assert isinstance(reprocess_res.json()["job_id"], str)
 
     lecture = client.get(
         f"/api/v1/lectures/{lecture_id}", headers=auth_headers
     ).json()
     assert lecture["status"] == "ready"
+    assert lecture["processingStage"] == "completed"
+    assert lecture["latestJob"]["jobType"] == "reprocess"
     assert lecture["flashcardCount"] == 2
     assert lecture["quizCount"] == 1
     assert len(lecture["conceptNodes"]) >= 2
+
+    jobs_res = client.get(
+        f"/api/v1/lectures/{lecture_id}/jobs", headers=auth_headers
+    )
+    assert jobs_res.status_code == 200
+    jobs = jobs_res.json()
+    assert len(jobs) == 2
+    assert jobs[0]["jobType"] == "reprocess"
+    assert jobs[1]["jobType"] == "extraction"
+
+    assert (
+        client.get(
+            f"/api/v1/lectures/{lecture_id}/jobs", headers=second_user_headers
+        ).status_code
+        == 404
+    )

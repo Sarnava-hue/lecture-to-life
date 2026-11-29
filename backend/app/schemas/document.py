@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.schemas.auth import StrId
 
-LectureStatus = Literal["ready", "processing", "failed"]
+LectureStatus = Literal["pending", "ready", "processing", "failed"]
 LectureSourceType = Literal[
     "pdf",
     "docx",
@@ -49,6 +49,32 @@ class ConceptEdgeSchema(BaseModel):
     label: str | None = None
 
 
+class ProcessingJobResponse(BaseModel):
+    """Serializable background processing job snapshot."""
+
+    id: StrId
+    lecture_id: StrId = Field(alias="lectureId")
+    job_type: str = Field(alias="jobType")
+    status: LectureStatus
+    stage: str
+    progress: int
+    attempts: int
+    max_attempts: int = Field(alias="maxAttempts")
+    queue_backend: str = Field(alias="queueBackend")
+    celery_task_id: str | None = Field(default=None, alias="celeryTaskId")
+    error_message: str | None = Field(default=None, alias="errorMessage")
+    details: dict[str, Any] = Field(default_factory=dict)
+    started_at: str | None = Field(default=None, alias="startedAt")
+    completed_at: str | None = Field(default=None, alias="completedAt")
+    created_at: str = Field(alias="createdAt")
+    updated_at: str = Field(alias="updatedAt")
+
+    model_config = ConfigDict(
+        from_attributes=True,
+        populate_by_name=True,
+    )
+
+
 class LectureResponse(BaseModel):
     """Full lecture representation matching frontend/types/study.ts Lecture."""
 
@@ -69,6 +95,9 @@ class LectureResponse(BaseModel):
     duration: str
     status: LectureStatus
     error_message: str | None = Field(default=None, alias="errorMessage")
+    processing_stage: str | None = Field(default=None, alias="processingStage")
+    processing_attempts: int = Field(default=0, alias="processingAttempts")
+    latest_job: ProcessingJobResponse | None = Field(default=None, alias="latestJob")
     source_type: LectureSourceType = Field(alias="sourceType")
     uploaded_at: str = Field(alias="uploadedAt")
     summary: str
@@ -112,6 +141,7 @@ class UploadLectureResponse(BaseModel):
 
     lecture_id: StrId
     status: LectureStatus
+    job_id: StrId | None = None
     message: str | None = None
 
 
@@ -122,6 +152,11 @@ class LectureStatusResponse(BaseModel):
     status: LectureStatus
     progress: int | None = None
     error: str | None = None
+    job_id: StrId | None = None
+    stage: str | None = None
+    attempts: int | None = None
+    max_attempts: int | None = None
+    queue_backend: str | None = None
 
 
 def format_uploaded_at(dt: datetime) -> str:
@@ -131,19 +166,46 @@ def format_uploaded_at(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).isoformat()
 
 
+def normalize_lecture_status(raw_status: str | None) -> LectureStatus:
+    """Normalize persisted job/document states into the public LectureStatus union."""
+    if raw_status in {"pending", "ready", "processing", "failed"}:
+        return raw_status  # type: ignore[return-value]
+    return "ready"
+
+
+def processing_job_to_response(job: Any) -> ProcessingJobResponse:
+    """Convert a ProcessingJob ORM object into ProcessingJobResponse."""
+    return ProcessingJobResponse(
+        id=str(job.id),
+        lectureId=str(job.document_id),
+        jobType=job.job_type or "extraction",
+        status=normalize_lecture_status(job.status),
+        stage=job.stage or "queued",
+        progress=int(job.progress or 0),
+        attempts=int(job.attempts or 0),
+        maxAttempts=int(job.max_attempts or 3),
+        queueBackend=job.queue_backend or "background",
+        celeryTaskId=job.celery_task_id,
+        errorMessage=job.error_message,
+        details=dict(job.details or {}),
+        startedAt=format_uploaded_at(job.started_at) if job.started_at else None,
+        completedAt=(
+            format_uploaded_at(job.completed_at) if job.completed_at else None
+        ),
+        createdAt=format_uploaded_at(job.created_at),
+        updatedAt=format_uploaded_at(job.updated_at),
+    )
+
+
 def document_to_lecture_response(
     document: Any,
     flashcard_count: int = 0,
     quiz_count: int = 0,
+    latest_job: Any = None,
 ) -> LectureResponse:
     """Map a Document ORM model into the frontend Lecture contract."""
     title = document.title or document.filename
-    raw_status = document.status
-    normalized_status: LectureStatus = (
-        raw_status
-        if raw_status in {"ready", "processing", "failed"}
-        else "ready"
-    )
+    normalized_status = normalize_lecture_status(document.status)
     raw_source = document.source_type
     normalized_source: LectureSourceType = (
         raw_source if raw_source in _ALLOWED_SOURCE_TYPES else "pdf"
@@ -152,6 +214,7 @@ def document_to_lecture_response(
     course_rel = getattr(document, "course_rel", None)
     folder_rel = getattr(document, "folder_rel", None)
     doc_tags = getattr(document, "tags", None) or []
+    job_schema = processing_job_to_response(latest_job) if latest_job else None
 
     return LectureResponse(
         id=str(document.id),
@@ -171,6 +234,9 @@ def document_to_lecture_response(
         duration=document.duration or "—",
         status=normalized_status,
         errorMessage=document.error_message,
+        processingStage=job_schema.stage if job_schema else None,
+        processingAttempts=job_schema.attempts if job_schema else 0,
+        latestJob=job_schema,
         sourceType=normalized_source,
         uploadedAt=format_uploaded_at(document.created_at),
         summary=document.summary or "",

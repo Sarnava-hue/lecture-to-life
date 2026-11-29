@@ -47,7 +47,13 @@ import type {
   UserProfileUpdateRequest,
   UserSessionItem,
 } from "@/types/api";
-import type { Flashcard, Lecture, Quiz, TutorMessage } from "@/types/study";
+import type {
+  Flashcard,
+  Lecture,
+  ProcessingJob,
+  Quiz,
+  TutorMessage,
+} from "@/types/study";
 
 const API_PREFIX = "/api/v1";
 
@@ -435,6 +441,38 @@ export async function downloadLectureFile(
   anchor.click();
   anchor.remove();
   URL.revokeObjectURL(blobUrl);
+}
+
+export async function fetchLectureStatus(
+  lectureId: string
+): Promise<LectureStatusResponse> {
+  if (isMockModeEnabled()) {
+    return {
+      lecture_id: lectureId,
+      status: "ready",
+      progress: 100,
+      stage: "completed",
+      attempts: 1,
+      max_attempts: 3,
+      queue_backend: "mock",
+    };
+  }
+  const response = await apiClient.get<LectureStatusResponse>(
+    `${API_PREFIX}/lectures/${lectureId}/status`
+  );
+  return response.data;
+}
+
+export async function fetchLectureJobs(
+  lectureId: string
+): Promise<ProcessingJob[]> {
+  if (isMockModeEnabled()) {
+    return [];
+  }
+  const response = await apiClient.get<ProcessingJob[]>(
+    `${API_PREFIX}/lectures/${lectureId}/jobs`
+  );
+  return response.data;
 }
 
 export async function pollLectureStatus(

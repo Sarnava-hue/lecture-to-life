@@ -1663,6 +1663,70 @@
         }
       }
     },
+    "/api/v1/lectures/{lecture_id}/jobs": {
+      "get": {
+        "tags": [
+          "Lectures"
+        ],
+        "summary": "List Lecture Jobs",
+        "description": "Return persistent extraction/reprocess job history for an owned lecture.",
+        "operationId": "list_lecture_jobs_api_v1_lectures__lecture_id__jobs_get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "lecture_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Lecture Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProcessingJobResponse"
+                  },
+                  "title": "Response List Lecture Jobs Api V1 Lectures  Lecture Id  Jobs Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/lectures/{lecture_id}/download": {
       "get": {
         "tags": [
@@ -3331,6 +3395,7 @@
           "status": {
             "type": "string",
             "enum": [
+              "pending",
               "ready",
               "processing",
               "failed"
@@ -3347,6 +3412,32 @@
               }
             ],
             "title": "Errormessage"
+          },
+          "processingStage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Processingstage"
+          },
+          "processingAttempts": {
+            "type": "integer",
+            "title": "Processingattempts",
+            "default": 0
+          },
+          "latestJob": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProcessingJobResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "sourceType": {
             "type": "string",
@@ -3464,6 +3555,7 @@
           "status": {
             "type": "string",
             "enum": [
+              "pending",
               "ready",
               "processing",
               "failed"
@@ -3491,6 +3583,61 @@
               }
             ],
             "title": "Error"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stage"
+          },
+          "attempts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempts"
+          },
+          "max_attempts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Attempts"
+          },
+          "queue_backend": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queue Backend"
           }
         },
         "type": "object",
@@ -3542,6 +3689,125 @@
           "message"
         ],
         "title": "MessageResponse"
+      },
+      "ProcessingJobResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "lectureId": {
+            "type": "string",
+            "title": "Lectureid"
+          },
+          "jobType": {
+            "type": "string",
+            "title": "Jobtype"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "ready",
+              "processing",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "stage": {
+            "type": "string",
+            "title": "Stage"
+          },
+          "progress": {
+            "type": "integer",
+            "title": "Progress"
+          },
+          "attempts": {
+            "type": "integer",
+            "title": "Attempts"
+          },
+          "maxAttempts": {
+            "type": "integer",
+            "title": "Maxattempts"
+          },
+          "queueBackend": {
+            "type": "string",
+            "title": "Queuebackend"
+          },
+          "celeryTaskId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Celerytaskid"
+          },
+          "errorMessage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Errormessage"
+          },
+          "details": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Details"
+          },
+          "startedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Startedat"
+          },
+          "completedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completedat"
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat"
+          },
+          "updatedAt": {
+            "type": "string",
+            "title": "Updatedat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "lectureId",
+          "jobType",
+          "status",
+          "stage",
+          "progress",
+          "attempts",
+          "maxAttempts",
+          "queueBackend",
+          "createdAt",
+          "updatedAt"
+        ],
+        "title": "ProcessingJobResponse",
+        "description": "Serializable background processing job snapshot."
       },
       "ProgressAnalyticsResponse": {
         "properties": {
@@ -4541,11 +4807,23 @@
           "status": {
             "type": "string",
             "enum": [
+              "pending",
               "ready",
               "processing",
               "failed"
             ],
             "title": "Status"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
           },
           "message": {
             "anyOf": [

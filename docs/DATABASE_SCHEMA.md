@@ -18,6 +18,7 @@ erDiagram
     documents ||--o{ quizzes : generates
     documents ||--o{ tutor_messages : scopes
     documents ||--o{ study_activity_logs : tracks
+    documents ||--o{ processing_jobs : executes
 
     quizzes ||--o{ quiz_questions : contains
     quizzes ||--o{ quiz_attempts : records
@@ -35,6 +36,7 @@ erDiagram
 | `folders` | Hierarchical material folders | `id`, `user_id`, `parent_id`, `subject_id`, `name`, `created_at` |
 | `tags` & `document_tags` | User-scoped material tags | `id`, `user_id`, `name`, `color` + `document_id`, `tag_id` |
 | `documents` | Uploaded lectures & generated summary/concept map | `id`, `user_id`, `subject_id`, `course_id`, `folder_id`, `title`, `subject`, `filename`, `content_type`, `source_type`, `duration`, `file_size`, `file_hash`, `is_archived`, `storage_path`, `status`, `progress`, `error_message`, `targets`, `extracted_text`, `summary`, `key_takeaways` (`JSONB`), `segments` (`JSONB`), `concept_nodes` (`JSONB`), `concept_edges` (`JSONB`), `created_at`, `updated_at` |
+| `processing_jobs` | Background queue state, stages, retries & errors | `id`, `document_id`, `user_id`, `job_type`, `status`, `stage`, `progress`, `attempts`, `max_attempts`, `queue_backend`, `celery_task_id`, `error_message`, `details` (`JSONB`), `started_at`, `completed_at`, `created_at`, `updated_at` |
 | `lecture_chunks` | RAG chunks & embedding vectors | `id`, `document_id`, `user_id`, `chunk_index`, `segment_id`, `label`, `reference`, `text`, `embedding` (`JSONB`) |
 | `flashcards` | Active-recall cards & SM-2 state | `id`, `user_id`, `document_id`, `front`, `back`, `hint`, `mastery`, `ease_factor`, `interval_days`, `repetitions`, `next_review_at`, `next_review_label` |
 | `quizzes` | Generated practice quizzes | `id`, `user_id`, `document_id`, `title`, `difficulty`, `estimated_minutes` |
@@ -54,3 +56,4 @@ erDiagram
 7. `4f8a9d2c1b0e` — Create `lecture_chunks`, `flashcards`, `quizzes`, `quiz_questions`, `quiz_attempts`, `tutor_messages`, and `study_activity_logs`
 8. `7b3e1a9d4c2f` — Add `users` profile/preference columns plus `user_sessions` and `password_reset_tokens`
 9. `a1f4c8d2e9b0` — Add `subjects`, `courses`, `folders`, `tags`, `document_tags`, and `documents` organization/dedup columns
+10. `b2c3d4e5f6a1` — Add `processing_jobs` table and set `documents.status` server default to `"pending"`

@@ -163,6 +163,7 @@ export interface TagItem {
 export interface UploadLectureResponse {
   lecture_id: string;
   status: LectureStatus;
+  job_id?: string | null;
   message?: string;
 }
 
@@ -171,6 +172,11 @@ export interface LectureStatusResponse {
   status: LectureStatus;
   progress?: number;
   error?: string;
+  job_id?: string | null;
+  stage?: string | null;
+  attempts?: number | null;
+  max_attempts?: number | null;
+  queue_backend?: string | null;
 }
 
 export interface CreateFlashcardRequest {

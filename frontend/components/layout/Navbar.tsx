@@ -125,11 +125,13 @@ function buildLiveNotifications(
   }
 
   for (const lecture of lectures) {
-    if (lecture.status === "processing") {
+    if (lecture.status === "pending" || lecture.status === "processing") {
       items.push({
         id: `proc-${lecture.id}`,
-        title: `Processing: ${lecture.title}`,
-        detail: "Extracting content and generating study resources",
+        title: `${lecture.status === "pending" ? "Queued" : "Processing"}: ${lecture.title}`,
+        detail: lecture.processingStage
+          ? `Stage: ${lecture.processingStage}`
+          : "Extracting content and generating study resources",
         href: `/lectures/${lecture.id}`,
         kind: "processing",
       });

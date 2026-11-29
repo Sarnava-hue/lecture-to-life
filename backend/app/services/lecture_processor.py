@@ -1,14 +1,16 @@
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import delete
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy import delete, select
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import settings
 from app.db.session import SessionLocal
 from app.models.document import Document
 from app.models.flashcard import Flashcard
 from app.models.lecture_chunk import LectureChunk
+from app.models.processing_job import ProcessingJob
 from app.models.quiz import Quiz, QuizQuestion
 from app.models.tutor import StudyActivityLog
 from app.models.user import User
@@ -18,19 +20,80 @@ from app.services.gemini_service import embed_texts, generate_study_bundle
 from app.utils.file_utils import resolve_safe_stored_path
 
 
-def process_lecture_background(
+class RetryableProcessingError(Exception):
+    """Raised when Celery should re-queue a failed lecture processing attempt."""
+
+
+def _resolve_or_create_job(
+    db: Session,
+    document: Document,
+    job_id: int | None,
+) -> ProcessingJob:
+    if job_id is not None:
+        existing = db.get(ProcessingJob, job_id)
+        if existing is not None and existing.document_id == document.id:
+            return existing
+
+    active_job = db.scalar(
+        select(ProcessingJob)
+        .where(
+            ProcessingJob.document_id == document.id,
+            ProcessingJob.status.in_(("pending", "processing")),
+        )
+        .order_by(ProcessingJob.id.desc())
+    )
+    if active_job is not None:
+        return active_job
+
+    job = ProcessingJob(
+        document_id=document.id,
+        user_id=document.user_id,
+        job_type="extraction",
+        status="processing",
+        stage="extracting",
+        progress=15,
+        attempts=0,
+        max_attempts=max(1, settings.CELERY_TASK_MAX_RETRIES + 1),
+        queue_backend="background",
+        details={},
+    )
+    db.add(job)
+    db.flush()
+    return job
+
+
+def _run_single_attempt(
+    *,
     lecture_id: int,
-    session_factory: sessionmaker = SessionLocal,
-    upload_dir: Path | None = None,
-    gemini_client: Any = None,
-) -> None:
-    """Extract lecture text, index RAG chunks, and generate AI study artifacts."""
-    base_upload_dir = (upload_dir or settings.upload_dir_path).resolve()
+    session_factory: sessionmaker,
+    base_upload_dir: Path,
+    gemini_client: Any,
+    job_id: int | None,
+    attempt: int,
+) -> int | None:
+    """Execute one extraction -> chunking -> generation pass; return resolved job_id."""
+    resolved_job_id = job_id
 
     with session_factory() as db:
         document = db.get(Document, lecture_id)
         if document is None:
-            return
+            return resolved_job_id
+
+        job = _resolve_or_create_job(db, document, resolved_job_id)
+        resolved_job_id = job.id
+        now = datetime.now(timezone.utc)
+        document.status = "processing"
+        document.progress = 15
+        document.error_message = None
+
+        job.status = "processing"
+        job.stage = "extracting"
+        job.progress = 15
+        job.attempts = max(int(job.attempts or 0), attempt)
+        job.error_message = None
+        if job.started_at is None:
+            job.started_at = now
+        db.commit()
 
         try:
             file_path = resolve_safe_stored_path(
@@ -51,6 +114,15 @@ def process_lecture_background(
             document.segments = segments
             document.duration = duration
             document.progress = 40
+
+            job.stage = "chunking"
+            job.progress = 40
+            job.details = {
+                **(dict(job.details) if isinstance(job.details, dict) else {}),
+                "source_type": document.source_type,
+                "segment_count": len(segments),
+                "extracted_chars": len(extracted_text),
+            }
             db.commit()
 
             # Replace existing chunks cleanly so reprocessing never duplicates RAG index rows.
@@ -76,6 +148,8 @@ def process_lecture_background(
                 )
 
             document.progress = 70
+            job.stage = "generating"
+            job.progress = 70
             db.commit()
 
             owner = db.get(User, document.user_id)
@@ -125,9 +199,11 @@ def process_lecture_background(
                     )
 
             if "quiz" in targets and bundle.quiz and bundle.quiz.questions:
-                existing_quizzes = db.query(Quiz).filter(
-                    Quiz.document_id == document.id
-                ).all()
+                existing_quizzes = (
+                    db.query(Quiz)
+                    .filter(Quiz.document_id == document.id)
+                    .all()
+                )
                 for existing_quiz in existing_quizzes:
                     db.delete(existing_quiz)
                 db.flush()
@@ -165,15 +241,98 @@ def process_lecture_background(
                 )
             )
 
+            completed_at = datetime.now(timezone.utc)
             document.status = "ready"
             document.progress = 100
             document.error_message = None
+
+            job.status = "ready"
+            job.stage = "completed"
+            job.progress = 100
+            job.error_message = None
+            job.completed_at = completed_at
+            job.details = {
+                **(dict(job.details) if isinstance(job.details, dict) else {}),
+                "chunk_count": len(raw_chunks),
+            }
             db.commit()
+            return resolved_job_id
         except Exception as exc:
             db.rollback()
             document = db.get(Document, lecture_id)
+            job = db.get(ProcessingJob, resolved_job_id) if resolved_job_id else None
+            is_permanent = isinstance(exc, FileNotFoundError)
+            max_attempts = int(job.max_attempts) if job is not None else 1
+            can_retry = (not is_permanent) and (attempt < max_attempts)
+
             if document is not None:
-                document.status = "failed"
+                document.status = "pending" if can_retry else "failed"
                 document.progress = 0
                 document.error_message = str(exc)
-                db.commit()
+            if job is not None:
+                job.attempts = max(int(job.attempts or 0), attempt)
+                job.error_message = str(exc)
+                if can_retry:
+                    job.status = "pending"
+                    job.stage = "retrying"
+                    job.progress = 0
+                else:
+                    job.status = "failed"
+                    job.stage = "failed"
+                    job.progress = 0
+                    job.completed_at = datetime.now(timezone.utc)
+            db.commit()
+
+            if can_retry:
+                raise RetryableProcessingError(str(exc)) from exc
+            return resolved_job_id
+
+
+def process_lecture_background(
+    lecture_id: int,
+    session_factory: sessionmaker = SessionLocal,
+    upload_dir: Path | None = None,
+    gemini_client: Any = None,
+    job_id: int | None = None,
+    attempt: int = 1,
+    raise_on_retryable: bool = False,
+) -> None:
+    """Run lecture extraction/indexing with persistent job tracking and retry support."""
+    base_upload_dir = (upload_dir or settings.upload_dir_path).resolve()
+
+    if raise_on_retryable:
+        _run_single_attempt(
+            lecture_id=lecture_id,
+            session_factory=session_factory,
+            base_upload_dir=base_upload_dir,
+            gemini_client=gemini_client,
+            job_id=job_id,
+            attempt=attempt,
+        )
+        return
+
+    current_attempt = max(1, attempt)
+    current_job_id = job_id
+    max_attempts = max(1, settings.CELERY_TASK_MAX_RETRIES + 1)
+
+    with session_factory() as db:
+        if current_job_id is not None:
+            existing = db.get(ProcessingJob, current_job_id)
+            if existing is not None:
+                max_attempts = max(1, int(existing.max_attempts or max_attempts))
+
+    while current_attempt <= max_attempts:
+        try:
+            _run_single_attempt(
+                lecture_id=lecture_id,
+                session_factory=session_factory,
+                base_upload_dir=base_upload_dir,
+                gemini_client=gemini_client,
+                job_id=current_job_id,
+                attempt=current_attempt,
+            )
+            return
+        except RetryableProcessingError:
+            current_attempt += 1
+            if current_attempt > max_attempts:
+                return

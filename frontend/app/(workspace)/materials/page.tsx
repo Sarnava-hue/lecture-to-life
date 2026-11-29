@@ -199,6 +199,29 @@ export default function MaterialsPage() {
     };
   }, []);
 
+  const hasActiveJobs = useMemo(
+    () =>
+      !mockMode &&
+      materials.some(
+        (item) => item.status === "pending" || item.status === "processing"
+      ),
+    [materials, mockMode]
+  );
+
+  useEffect(() => {
+    if (!hasActiveJobs) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void fetchLectures()
+        .then((docs) => setMaterials(docs))
+        .catch(() => {
+          // Keep current material list until next poll tick.
+        });
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [hasActiveJobs]);
+
   const filtered = useMemo(() => {
     const normalized = query.trim().toLowerCase();
     return materials.filter((item) => {
@@ -585,14 +608,26 @@ export default function MaterialsPage() {
                         variant={
                           item.status === "failed"
                             ? "destructive"
-                            : item.status === "processing"
+                            : item.status === "pending" ||
+                                item.status === "processing"
                               ? "secondary"
                               : "default"
                         }
                         className="capitalize"
                       >
-                        {item.status}
+                        {item.status === "pending" ? "Queued" : item.status}
+                        {(item.status === "pending" ||
+                          item.status === "processing") &&
+                        item.processingStage
+                          ? ` · ${item.processingStage}`
+                          : ""}
                       </Badge>
+                      {item.latestJob && item.latestJob.attempts > 0 && (
+                        <span className="text-[11px] text-muted-foreground">
+                          Attempt {item.latestJob.attempts}/
+                          {item.latestJob.maxAttempts}
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -670,17 +705,22 @@ export default function MaterialsPage() {
                     variant="outline"
                     size="sm"
                     disabled={
-                      reprocessingId === item.id || item.status === "processing"
+                      reprocessingId === item.id ||
+                      item.status === "pending" ||
+                      item.status === "processing"
                     }
                     onClick={() => void handleReprocess(item)}
                   >
                     <RefreshCw
                       size={14}
                       className={
-                        reprocessingId === item.id ? "animate-spin" : ""
+                        reprocessingId === item.id ||
+                        item.status === "processing"
+                          ? "animate-spin"
+                          : ""
                       }
                     />
-                    Reprocess
+                    {item.status === "failed" ? "Retry" : "Reprocess"}
                   </Button>
 
                   <Button

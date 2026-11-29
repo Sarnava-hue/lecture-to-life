@@ -53,6 +53,15 @@ class Settings(BaseSettings):
     UPLOAD_DIR: str = "storage/lectures"
     MAX_UPLOAD_SIZE_MB: int = 100
 
+    CELERY_ENABLED: bool = False
+    CELERY_BROKER_URL: str = "redis://localhost:6379/0"
+    CELERY_RESULT_BACKEND: str = "redis://localhost:6379/1"
+    CELERY_TASK_MAX_RETRIES: int = 2
+    CELERY_RETRY_BACKOFF_SECONDS: int = 5
+    WHISPER_CLI_PATH: str = ""
+    WHISPER_MODEL: str = "base"
+    FFMPEG_PATH: str = ""
+
     model_config = SettingsConfigDict(
         env_file=str(BASE_DIR / ".env"),
         env_file_encoding="utf-8",

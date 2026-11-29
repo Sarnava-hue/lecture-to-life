@@ -12,6 +12,7 @@ from app.models import (  # noqa: F401
     Folder,
     LectureChunk,
     PasswordResetToken,
+    ProcessingJob,
     Quiz,
     QuizAttempt,
     QuizQuestion,
