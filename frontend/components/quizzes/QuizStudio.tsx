@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -116,6 +116,7 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
     "true_false",
   ]);
   const [generatingQuiz, setGeneratingQuiz] = useState(false);
+  const autoSubmittedRef = useRef(false);
 
   useEffect(() => {
     if (mockMode) {
@@ -218,23 +219,46 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
       attemptResult ||
       !timeLimitSeconds ||
       elapsedSeconds < timeLimitSeconds ||
-      submitting
+      submitting ||
+      autoSubmittedRef.current
     ) {
       return;
     }
-    void submitFinalAnswers(answers, textAnswers);
+    autoSubmittedRef.current = true;
+    const currentQuestion = activeQuiz.questions[questionIndex];
+    let mergedAnswers = answers;
+    let mergedTextAnswers = textAnswers;
+    if (currentQuestion) {
+      const hasOpts = currentQuestion.options.length > 0;
+      if (hasOpts && selectedOption !== null) {
+        mergedAnswers = { ...answers, [currentQuestion.id]: selectedOption };
+      } else if (!hasOpts && textAnswer.trim()) {
+        mergedTextAnswers = {
+          ...textAnswers,
+          [currentQuestion.id]: textAnswer.trim(),
+        };
+      }
+    }
+    const timer = window.setTimeout(() => {
+      void submitFinalAnswers(mergedAnswers, mergedTextAnswers);
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [
     activeQuiz,
     answers,
     attemptResult,
     elapsedSeconds,
+    questionIndex,
+    selectedOption,
     submitFinalAnswers,
     submitting,
+    textAnswer,
     textAnswers,
     timeLimitSeconds,
   ]);
 
   function startQuiz(quiz: Quiz, mode: QuizAttemptMode = quiz.quizMode ?? quizMode) {
+    autoSubmittedRef.current = false;
     setQuizMode(mode);
     setActiveQuiz(quiz);
     setQuestionIndex(0);
@@ -847,6 +871,24 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
   }
 
   const currentQuestion = activeQuiz.questions[questionIndex];
+  if (!currentQuestion) {
+    return (
+      <Card className="mx-auto max-w-xl rounded-2xl py-10 text-center shadow-sm">
+        <CardContent className="space-y-4 px-6">
+          <p className="text-sm text-muted-foreground">
+            This quiz does not contain any questions yet.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setActiveQuiz(null)}
+          >
+            All Quizzes
+          </Button>
+        </CardContent>
+      </Card>
+    );
+  }
   const hasOptions = currentQuestion.options.length > 0;
   const isChecked = checkedResult !== null;
   const canCheckOrProceed = hasOptions

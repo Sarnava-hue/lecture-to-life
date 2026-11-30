@@ -208,15 +208,15 @@ def auto_schedule_study_plan(
     for rev in analytics.get("upcoming_revisions", [])[:4]:
         is_quiz = "/quizzes" in rev.href
         title = (
-            f"Retake/complete quiz: {rev.lectureTitle}"
+            f"Retake/complete quiz: {rev.lecture_title}"
             if is_quiz
-            else f"Review due flashcards: {rev.lectureTitle}"
+            else f"Review due flashcards: {rev.lecture_title}"
         )
         if title in existing_pending_titles:
             continue
         task = StudyPlanTask(
             user_id=current_user.id,
-            document_id=int(rev.lectureId),
+            document_id=int(rev.lecture_id),
             title=title[:255],
             subject=rev.subject[:150],
             task_type="quiz" if is_quiz else "flashcards",

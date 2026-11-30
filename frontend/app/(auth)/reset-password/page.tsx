@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState, useSyncExternalStore, type FormEvent } from "react";
 import Link from "next/link";
 import { ArrowLeft, CheckCircle2, Eye, EyeOff, KeyRound, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -16,15 +16,20 @@ import { Input } from "@/components/ui/input";
 import { extractApiErrorMessage } from "@/lib/api-client";
 import { confirmPasswordReset } from "@/lib/services/study-service";
 
+const emptySubscribe = () => () => {};
+
 function readTokenFromUrl(): string {
-  if (typeof window === "undefined") {
-    return "";
-  }
   return new URLSearchParams(window.location.search).get("token") ?? "";
 }
 
 export default function ResetPasswordPage() {
-  const [token, setToken] = useState(readTokenFromUrl);
+  const urlToken = useSyncExternalStore(
+    emptySubscribe,
+    readTokenFromUrl,
+    () => ""
+  );
+  const [tokenDraft, setTokenDraft] = useState<string | null>(null);
+  const token = tokenDraft ?? urlToken;
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -93,7 +98,7 @@ export default function ResetPasswordPage() {
               <Input
                 id="reset-token"
                 value={token}
-                onChange={(event) => setToken(event.target.value)}
+                onChange={(event) => setTokenDraft(event.target.value)}
                 placeholder="Paste reset token"
                 required
               />

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -43,8 +43,19 @@ import {
 import type { DashboardSummaryResponse } from "@/types/api";
 import type { Lecture, StudyPlanTask } from "@/types/study";
 
+const emptySubscribe = () => () => {};
+
+function getTodayIsoDate(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
 export default function PlannerPage() {
   const mockMode = isMockModeEnabled();
+  const clientToday = useSyncExternalStore(
+    emptySubscribe,
+    getTodayIsoDate,
+    () => ""
+  );
   const [dashboard, setDashboard] = useState<DashboardSummaryResponse | null>(
     null
   );
@@ -54,13 +65,11 @@ export default function PlannerPage() {
   const [error, setError] = useState("");
 
   const [newTitle, setNewTitle] = useState("");
-  const [newSubject, setNewSubject] = useState("");
   const [newLectureId, setNewLectureId] = useState("");
   const [newTaskType, setNewTaskType] =
     useState<StudyPlanTask["taskType"]>("revision");
-  const [newDate, setNewDate] = useState(() =>
-    new Date().toISOString().slice(0, 10)
-  );
+  const [customDate, setCustomDate] = useState<string | null>(null);
+  const newDate = customDate ?? clientToday;
   const [newMinutes, setNewMinutes] = useState(30);
   const [newPriority, setNewPriority] =
     useState<StudyPlanTask["priority"]>("medium");
@@ -110,10 +119,10 @@ export default function PlannerPage() {
       const selectedLec = lectures.find((l) => l.id === newLectureId);
       const created = await createPlannerTask({
         title: newTitle.trim(),
-        subject: newSubject.trim() || selectedLec?.subject || "General",
+        subject: selectedLec?.subject || "General",
         lectureId: newLectureId || null,
         taskType: newTaskType,
-        scheduledDate: newDate,
+        scheduledDate: newDate || undefined,
         durationMinutes: newMinutes,
         priority: newPriority,
       });
@@ -308,7 +317,8 @@ export default function PlannerPage() {
                 <Input
                   type="date"
                   value={newDate}
-                  onChange={(e) => setNewDate(e.target.value)}
+                  onChange={(e) => setCustomDate(e.target.value)}
+                  aria-label="Scheduled Date"
                 />
                 <div className="flex gap-2">
                   <select
@@ -539,7 +549,7 @@ export default function PlannerPage() {
                   </div>
                 )}
 
-                {!dashboard || dashboard.subjectMastery.length === 0 ? (
+                {!dashboard?.subjectMastery?.length ? (
                   <p className="text-sm text-muted-foreground">
                     Complete flashcard reviews or quizzes to see subject priorities.
                   </p>

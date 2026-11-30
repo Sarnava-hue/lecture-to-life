@@ -71,7 +71,9 @@ export default function LectureDetailTabs({
     useState<ExplanationLevel>("Intermediate");
   const [activeVariant, setActiveVariant] =
     useState<LectureSummaryVariant | null>(
-      lecture.summaryVariants?.detailed ?? null
+      lecture.summaryVariants?.["detailed:Intermediate"] ??
+        lecture.summaryVariants?.detailed ??
+        null
     );
   const [summarizing, setSummarizing] = useState(false);
   const [creatingNote, setCreatingNote] = useState(false);
@@ -120,8 +122,15 @@ export default function LectureDetailTabs({
   ) {
     setSummaryMode(targetMode);
     setExplanationLevel(targetLevel);
-    setSummarizing(true);
     setSummaryError("");
+    const cacheKey = `${targetMode}:${targetLevel}`;
+    const cachedVariant =
+      lecture.summaryVariants?.[cacheKey] ?? lecture.summaryVariants?.[targetMode];
+    if (!regenerate && cachedVariant) {
+      setActiveVariant(cachedVariant);
+      return;
+    }
+    setSummarizing(true);
     try {
       const variant = await summarizeLecture(lecture.id, {
         mode: targetMode,
