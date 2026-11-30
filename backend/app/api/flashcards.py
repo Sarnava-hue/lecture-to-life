@@ -1,6 +1,7 @@
+from datetime import datetime, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -10,12 +11,17 @@ from app.models.document import Document
 from app.models.flashcard import Flashcard
 from app.models.tutor import StudyActivityLog
 from app.models.user import User
+from app.schemas.document import format_uploaded_at
 from app.schemas.study import (
     CreateFlashcardRequest,
     FlashcardMastery,
     FlashcardResponse,
+    GenerateFlashcardsRequest,
     ReviewFlashcardRequest,
+    UpdateFlashcardRequest,
 )
+from app.services.analytics_service import is_flashcard_due
+from app.services.gemini_service import generate_custom_flashcards
 from app.services.spaced_repetition import compute_sm2_schedule
 
 router = APIRouter(
@@ -28,6 +34,7 @@ def _to_flashcard_response(card: Flashcard, doc: Document) -> FlashcardResponse:
     mastery: FlashcardMastery = (
         card.mastery if card.mastery in {"new", "learning", "mastered"} else "new"
     )
+    now = datetime.now(timezone.utc)
     return FlashcardResponse(
         id=str(card.id),
         lectureId=str(card.document_id),
@@ -36,40 +43,28 @@ def _to_flashcard_response(card: Flashcard, doc: Document) -> FlashcardResponse:
         front=card.front,
         back=card.back,
         hint=card.hint,
+        topic=getattr(card, "topic", "") or "",
+        difficulty=getattr(card, "difficulty", "Medium") or "Medium",
+        sourceRef=getattr(card, "source_ref", "") or "",
+        isBookmarked=bool(getattr(card, "is_bookmarked", False)),
+        isKnown=bool(getattr(card, "is_known", False)),
         mastery=mastery,
         nextReviewLabel=card.next_review_label or "New card",
+        nextReviewAt=(
+            format_uploaded_at(card.next_review_at) if card.next_review_at else None
+        ),
+        isDue=is_flashcard_due(card, now),
+        intervalDays=int(card.interval_days or 0),
+        repetitions=int(card.repetitions or 0),
+        easeFactor=float(card.ease_factor or 2.5),
     )
 
 
-@router.get("", response_model=list[FlashcardResponse])
-def list_flashcards(
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[Session, Depends(get_db)],
-    lecture_id: int | None = Query(default=None, ge=1),
-):
-    """List flashcards for the authenticated user, optionally filtered by lecture."""
-    stmt = (
-        select(Flashcard, Document)
-        .join(Document, Flashcard.document_id == Document.id)
-        .where(Flashcard.user_id == current_user.id)
-    )
-    if lecture_id is not None:
-        stmt = stmt.where(Flashcard.document_id == lecture_id)
-
-    stmt = stmt.order_by(Flashcard.created_at.desc(), Flashcard.id.desc())
-    rows = db.execute(stmt).all()
-    return [_to_flashcard_response(card, doc) for card, doc in rows]
-
-
-@router.post("", response_model=FlashcardResponse, status_code=status.HTTP_201_CREATED)
-def create_flashcard(
-    payload: CreateFlashcardRequest,
-    current_user: Annotated[User, Depends(get_current_user)],
-    db: Annotated[Session, Depends(get_db)],
-):
-    """Create a custom flashcard linked to an owned lecture."""
+def _get_owned_lecture_or_404(
+    raw_lecture_id: str, user_id: int, db: Session
+) -> Document:
     try:
-        doc_id = int(payload.lecture_id)
+        doc_id = int(raw_lecture_id)
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -79,7 +74,7 @@ def create_flashcard(
     doc = db.scalar(
         select(Document).where(
             Document.id == doc_id,
-            Document.user_id == current_user.id,
+            Document.user_id == user_id,
         )
     )
     if doc is None:
@@ -87,6 +82,50 @@ def create_flashcard(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Lecture not found.",
         )
+    return doc
+
+
+@router.get("", response_model=list[FlashcardResponse])
+def list_flashcards(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    lecture_id: int | None = Query(default=None, ge=1),
+    due_only: bool = Query(default=False),
+    bookmarked_only: bool = Query(default=False),
+    difficulty: str | None = Query(default=None),
+    topic: str | None = Query(default=None),
+):
+    """List flashcards for the user with optional spaced-repetition and tag filters."""
+    stmt = (
+        select(Flashcard, Document)
+        .join(Document, Flashcard.document_id == Document.id)
+        .where(Flashcard.user_id == current_user.id)
+    )
+    if lecture_id is not None:
+        stmt = stmt.where(Flashcard.document_id == lecture_id)
+    if bookmarked_only:
+        stmt = stmt.where(Flashcard.is_bookmarked.is_(True))
+    if difficulty and difficulty.strip():
+        stmt = stmt.where(Flashcard.difficulty == difficulty.strip())
+    if topic and topic.strip():
+        stmt = stmt.where(Flashcard.topic.ilike(f"%{topic.strip()}%"))
+
+    stmt = stmt.order_by(Flashcard.created_at.desc(), Flashcard.id.desc())
+    rows = db.execute(stmt).all()
+    responses = [_to_flashcard_response(card, doc) for card, doc in rows]
+    if due_only:
+        responses = [item for item in responses if item.is_due]
+    return responses
+
+
+@router.post("", response_model=FlashcardResponse, status_code=status.HTTP_201_CREATED)
+def create_flashcard(
+    payload: CreateFlashcardRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Create a custom flashcard linked to an owned lecture."""
+    doc = _get_owned_lecture_or_404(payload.lecture_id, current_user.id, db)
 
     card = Flashcard(
         user_id=current_user.id,
@@ -94,10 +133,107 @@ def create_flashcard(
         front=payload.front.strip(),
         back=payload.back.strip(),
         hint=payload.hint.strip() if payload.hint else None,
+        topic=payload.topic.strip()[:150],
+        difficulty=payload.difficulty.strip()[:20] or "Medium",
+        source_ref=payload.source_ref.strip()[:255],
         mastery="new",
         next_review_label="New card",
     )
     db.add(card)
+    db.commit()
+    db.refresh(card)
+    return _to_flashcard_response(card, doc)
+
+
+@router.post(
+    "/generate",
+    response_model=list[FlashcardResponse],
+    status_code=status.HTTP_201_CREATED,
+)
+def generate_flashcards_for_lecture(
+    payload: GenerateFlashcardsRequest,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Generate targeted flashcards from an owned lecture and persist them."""
+    doc = _get_owned_lecture_or_404(payload.lecture_id, current_user.id, db)
+    gemini_client = getattr(request.app.state, "gemini_client", None)
+    generated = generate_custom_flashcards(
+        title=doc.title or doc.filename,
+        subject=doc.subject or "General",
+        extracted_text=doc.extracted_text or doc.summary or "",
+        segments=list(doc.segments or []),
+        topic=payload.topic.strip(),
+        difficulty=payload.difficulty,
+        count=payload.count,
+        client=gemini_client,
+    )
+
+    created_cards: list[Flashcard] = []
+    for item in generated:
+        card = Flashcard(
+            user_id=current_user.id,
+            document_id=doc.id,
+            front=item["front"],
+            back=item["back"],
+            hint=item["hint"],
+            topic=item["topic"],
+            difficulty=item["difficulty"],
+            source_ref=item["source_ref"],
+            mastery="new",
+            next_review_label="New card",
+        )
+        db.add(card)
+        created_cards.append(card)
+
+    db.commit()
+    for card in created_cards:
+        db.refresh(card)
+    return [_to_flashcard_response(card, doc) for card in created_cards]
+
+
+@router.patch("/{flashcard_id}", response_model=FlashcardResponse)
+def update_flashcard(
+    flashcard_id: int,
+    payload: UpdateFlashcardRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Update bookmark/known state, content, topic, or difficulty on an owned flashcard."""
+    row = db.execute(
+        select(Flashcard, Document)
+        .join(Document, Flashcard.document_id == Document.id)
+        .where(
+            Flashcard.id == flashcard_id,
+            Flashcard.user_id == current_user.id,
+        )
+    ).first()
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Flashcard not found.",
+        )
+
+    card, doc = row
+    if payload.front is not None:
+        card.front = payload.front.strip()
+    if payload.back is not None:
+        card.back = payload.back.strip()
+    if payload.hint is not None:
+        card.hint = payload.hint.strip() or None
+    if payload.topic is not None:
+        card.topic = payload.topic.strip()[:150]
+    if payload.difficulty is not None:
+        card.difficulty = payload.difficulty.strip()[:20] or "Medium"
+    if payload.is_bookmarked is not None:
+        card.is_bookmarked = payload.is_bookmarked
+    if payload.is_known is not None:
+        card.is_known = payload.is_known
+        if payload.is_known and card.mastery == "new":
+            card.mastery = "mastered"
+            card.next_review_label = "Known"
+
     db.commit()
     db.refresh(card)
     return _to_flashcard_response(card, doc)
@@ -139,6 +275,7 @@ def review_flashcard(
     card.repetitions = schedule.repetitions
     card.next_review_at = schedule.next_review_at
     card.next_review_label = schedule.next_review_label
+    card.is_known = payload.rating in {"good", "easy"}
 
     db.add(
         StudyActivityLog(

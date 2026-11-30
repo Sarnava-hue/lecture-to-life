@@ -1,15 +1,21 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowRight,
   CalendarDays,
   CheckCircle2,
+  Circle,
   Clock3,
   Flame,
   Layers,
+  Loader2,
+  Plus,
+  Sparkles,
+  Trash2,
   Upload,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -21,27 +27,61 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
-import { extractApiErrorMessage } from "@/lib/api-client";
-import { fetchDashboardSummary } from "@/lib/services/study-service";
+import { extractApiErrorMessage, isMockModeEnabled } from "@/lib/api-client";
+import {
+  autoScheduleStudyPlan,
+  createPlannerTask,
+  deletePlannerTask,
+  fetchDashboardSummary,
+  fetchLectures,
+  fetchPlannerTasks,
+  updatePlannerTask,
+} from "@/lib/services/study-service";
 import type { DashboardSummaryResponse } from "@/types/api";
+import type { Lecture, StudyPlanTask } from "@/types/study";
 
 export default function PlannerPage() {
+  const mockMode = isMockModeEnabled();
   const [dashboard, setDashboard] = useState<DashboardSummaryResponse | null>(
     null
   );
+  const [tasks, setTasks] = useState<StudyPlanTask[]>([]);
+  const [lectures, setLectures] = useState<Lecture[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
+  const [newTitle, setNewTitle] = useState("");
+  const [newSubject, setNewSubject] = useState("");
+  const [newLectureId, setNewLectureId] = useState("");
+  const [newTaskType, setNewTaskType] =
+    useState<StudyPlanTask["taskType"]>("revision");
+  const [newDate, setNewDate] = useState(() =>
+    new Date().toISOString().slice(0, 10)
+  );
+  const [newMinutes, setNewMinutes] = useState(30);
+  const [newPriority, setNewPriority] =
+    useState<StudyPlanTask["priority"]>("medium");
+  const [savingTask, setSavingTask] = useState(false);
+  const [autoScheduling, setAutoScheduling] = useState(false);
+
   useEffect(() => {
     let cancelled = false;
-    void fetchDashboardSummary()
-      .then((data) => {
-        if (!cancelled) {
-          setDashboard(data);
-          setError("");
+    void Promise.all([
+      fetchDashboardSummary(),
+      fetchPlannerTasks(),
+      fetchLectures(),
+    ])
+      .then(([dashData, taskList, lectureList]) => {
+        if (cancelled) {
+          return;
         }
+        setDashboard(dashData);
+        setTasks(taskList);
+        setLectures(lectureList.filter((l) => l.status === "ready"));
+        setError("");
       })
       .catch((err) => {
         if (!cancelled) {
@@ -59,24 +99,113 @@ export default function PlannerPage() {
     };
   }, []);
 
+  async function handleCreateTask(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (!newTitle.trim() || savingTask || mockMode) {
+      return;
+    }
+    setSavingTask(true);
+    setError("");
+    try {
+      const selectedLec = lectures.find((l) => l.id === newLectureId);
+      const created = await createPlannerTask({
+        title: newTitle.trim(),
+        subject: newSubject.trim() || selectedLec?.subject || "General",
+        lectureId: newLectureId || null,
+        taskType: newTaskType,
+        scheduledDate: newDate,
+        durationMinutes: newMinutes,
+        priority: newPriority,
+      });
+      setTasks((prev) => [...prev, created]);
+      setNewTitle("");
+    } catch (err) {
+      setError(extractApiErrorMessage(err).message);
+    } finally {
+      setSavingTask(false);
+    }
+  }
+
+  async function handleAutoSchedule() {
+    if (autoScheduling || mockMode) {
+      return;
+    }
+    setAutoScheduling(true);
+    setError("");
+    try {
+      const added = await autoScheduleStudyPlan();
+      if (added.length > 0) {
+        setTasks((prev) => [...prev, ...added]);
+      }
+    } catch (err) {
+      setError(extractApiErrorMessage(err).message);
+    } finally {
+      setAutoScheduling(false);
+    }
+  }
+
+  async function handleToggleTask(task: StudyPlanTask) {
+    if (mockMode) {
+      return;
+    }
+    const nextStatus = task.status === "completed" ? "pending" : "completed";
+    try {
+      const updated = await updatePlannerTask(task.id, { status: nextStatus });
+      setTasks((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item))
+      );
+    } catch (err) {
+      setError(extractApiErrorMessage(err).message);
+    }
+  }
+
+  async function handleDeleteTask(taskId: string) {
+    if (mockMode) {
+      return;
+    }
+    const prev = tasks;
+    setTasks((list) => list.filter((t) => t.id !== taskId));
+    try {
+      await deletePlannerTask(taskId);
+    } catch (err) {
+      setTasks(prev);
+      setError(extractApiErrorMessage(err).message);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-3xl font-bold text-foreground">Study Planner</h1>
           <p className="mt-1.5 text-muted-foreground">
-            Live revision schedule built from your due spaced-repetition flashcards, quiz scores, and recent study activity.
+            Schedule study sessions, auto-plan weak-topic revisions, and sync spaced-repetition due queues.
           </p>
         </div>
 
-        <Button
-          render={<Link href="/flashcards" />}
-          nativeButton={false}
-          className="h-10 rounded-xl px-4 text-sm font-semibold"
-        >
-          <Layers size={16} />
-          Start Due Reviews
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={autoScheduling || mockMode}
+            onClick={() => void handleAutoSchedule()}
+          >
+            {autoScheduling ? (
+              <Loader2 size={15} className="animate-spin" />
+            ) : (
+              <Sparkles size={15} />
+            )}
+            Auto-Schedule Smart Plan
+          </Button>
+          <Button
+            render={<Link href="/flashcards" />}
+            nativeButton={false}
+            className="h-10 rounded-xl px-4 text-sm font-semibold"
+          >
+            <Layers size={16} />
+            Start Due Reviews
+          </Button>
+        </div>
       </div>
 
       {error && (
@@ -139,6 +268,185 @@ export default function PlannerPage() {
               </CardContent>
             </Card>
           </div>
+
+          <Card className="rounded-2xl py-5 shadow-sm">
+            <CardHeader className="px-5">
+              <CardTitle className="flex items-center gap-2 text-base font-semibold">
+                <CalendarDays size={17} className="text-primary" />
+                My Scheduled Study Tasks ({tasks.length})
+              </CardTitle>
+              <CardDescription>
+                Add personal study blocks or auto-generate tasks from weak areas and due cards.
+              </CardDescription>
+            </CardHeader>
+
+            <CardContent className="space-y-4 px-5">
+              <form
+                onSubmit={handleCreateTask}
+                className="grid gap-2.5 rounded-xl border border-border bg-muted/25 p-3.5 md:grid-cols-6"
+              >
+                <Input
+                  value={newTitle}
+                  onChange={(e) => setNewTitle(e.target.value)}
+                  placeholder="Study goal (e.g. Revise Backpropagation)"
+                  className="md:col-span-2"
+                  required
+                />
+                <select
+                  aria-label="Linked Lecture"
+                  value={newLectureId}
+                  onChange={(e) => setNewLectureId(e.target.value)}
+                  className="h-9 rounded-lg border border-input bg-background px-2.5 text-sm text-foreground"
+                >
+                  <option value="">General Study</option>
+                  {lectures.map((lec) => (
+                    <option key={lec.id} value={lec.id}>
+                      {lec.title}
+                    </option>
+                  ))}
+                </select>
+                <Input
+                  type="date"
+                  value={newDate}
+                  onChange={(e) => setNewDate(e.target.value)}
+                />
+                <div className="flex gap-2">
+                  <select
+                    aria-label="Task Type"
+                    value={newTaskType}
+                    onChange={(e) =>
+                      setNewTaskType(
+                        e.target.value as StudyPlanTask["taskType"]
+                      )
+                    }
+                    className="h-9 flex-1 rounded-lg border border-input bg-background px-2 text-xs text-foreground"
+                  >
+                    <option value="revision">Revision</option>
+                    <option value="flashcards">Flashcards</option>
+                    <option value="quiz">Quiz</option>
+                    <option value="reading">Reading</option>
+                    <option value="custom">Custom</option>
+                  </select>
+                  <Input
+                    type="number"
+                    min={5}
+                    max={480}
+                    value={newMinutes}
+                    onChange={(e) =>
+                      setNewMinutes(Math.max(5, Number(e.target.value) || 30))
+                    }
+                    className="w-16"
+                    title="Duration (minutes)"
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <select
+                    aria-label="Task Priority"
+                    value={newPriority}
+                    onChange={(e) =>
+                      setNewPriority(
+                        e.target.value as StudyPlanTask["priority"]
+                      )
+                    }
+                    className="h-9 rounded-lg border border-input bg-background px-2 text-xs text-foreground"
+                  >
+                    <option value="high">High</option>
+                    <option value="medium">Medium</option>
+                    <option value="low">Low</option>
+                  </select>
+                  <Button type="submit" disabled={savingTask || !newTitle.trim()}>
+                    <Plus size={15} />
+                    Add
+                  </Button>
+                </div>
+              </form>
+
+              {tasks.length === 0 ? (
+                <p className="py-4 text-center text-sm text-muted-foreground">
+                  No scheduled tasks yet — add a task above or click Auto-Schedule Smart Plan.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {tasks.map((task) => {
+                    const completed = task.status === "completed";
+                    return (
+                      <div
+                        key={task.id}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-3.5"
+                      >
+                        <div className="flex items-start gap-3">
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleTask(task)}
+                            aria-label={`Toggle ${task.title}`}
+                            className="mt-0.5 text-primary transition hover:opacity-80"
+                          >
+                            {completed ? (
+                              <CheckCircle2 size={19} className="text-emerald-600 dark:text-emerald-400" />
+                            ) : (
+                              <Circle size={19} />
+                            )}
+                          </button>
+                          <div className="space-y-1">
+                            <p
+                              className={`text-sm font-semibold ${
+                                completed
+                                  ? "line-through text-muted-foreground"
+                                  : "text-foreground"
+                              }`}
+                            >
+                              {task.title}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                              <Badge variant="secondary">{task.subject}</Badge>
+                              <Badge variant="outline" className="capitalize">
+                                {task.taskType}
+                              </Badge>
+                              <Badge
+                                variant={
+                                  task.priority === "high"
+                                    ? "destructive"
+                                    : "outline"
+                                }
+                                className="capitalize"
+                              >
+                                {task.priority}
+                              </Badge>
+                              <span>
+                                {task.scheduledDate} · {task.durationMinutes} min
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          {task.lectureId && (
+                            <Button
+                              render={<Link href={`/lectures/${task.lectureId}`} />}
+                              nativeButton={false}
+                              size="xs"
+                              variant="outline"
+                            >
+                              Open Lecture
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            size="icon-xs"
+                            variant="ghost"
+                            onClick={() => void handleDeleteTask(task.id)}
+                            aria-label={`Delete ${task.title}`}
+                          >
+                            <Trash2 size={13} />
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </CardContent>
+          </Card>
 
           <div className="grid gap-6 lg:grid-cols-3">
             <Card className="rounded-2xl py-5 shadow-sm lg:col-span-2">
@@ -204,15 +512,33 @@ export default function PlannerPage() {
 
             <Card className="rounded-2xl py-5 shadow-sm">
               <CardHeader className="px-5">
-                <CardTitle className="text-base font-semibold">
-                  Subject Mastery Focus
+                <CardTitle className="flex items-center gap-2 text-base font-semibold">
+                  <AlertTriangle size={16} className="text-amber-500" />
+                  Weak Areas &amp; Subject Focus
                 </CardTitle>
                 <CardDescription>
-                  Prioritize lower-mastery subjects first.
+                  Prioritize lower-mastery subjects and missed quiz topics first.
                 </CardDescription>
               </CardHeader>
 
               <CardContent className="space-y-4 px-5">
+                {dashboard?.weakAreas && dashboard.weakAreas.length > 0 && (
+                  <div className="space-y-2 border-b border-border pb-3">
+                    {dashboard.weakAreas.slice(0, 3).map((area, idx) => (
+                      <Link
+                        key={`${area.topic}-${idx}`}
+                        href={area.href}
+                        className="block rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs transition hover:bg-amber-500/15"
+                      >
+                        <p className="font-semibold text-foreground">
+                          {area.topic}
+                        </p>
+                        <p className="text-muted-foreground">{area.reason}</p>
+                      </Link>
+                    ))}
+                  </div>
+                )}
+
                 {!dashboard || dashboard.subjectMastery.length === 0 ? (
                   <p className="text-sm text-muted-foreground">
                     Complete flashcard reviews or quizzes to see subject priorities.

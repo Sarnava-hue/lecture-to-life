@@ -2,7 +2,14 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { AlertCircle, ArrowRight, Network, Upload } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowRight,
+  Download,
+  Network,
+  RefreshCw,
+  Upload,
+} from "lucide-react";
 import ConceptMap from "@/components/lectures/ConceptMap";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,13 +22,14 @@ import {
 } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { extractApiErrorMessage } from "@/lib/api-client";
-import { fetchLectures } from "@/lib/services/study-service";
+import { fetchLectures, regenerateMindMap } from "@/lib/services/study-service";
 import type { Lecture } from "@/types/study";
 
 export default function MindMapsPage() {
   const [lectures, setLectures] = useState<Lecture[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [loading, setLoading] = useState(true);
+  const [regenerating, setRegenerating] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -65,13 +73,57 @@ export default function MindMapsPage() {
     [lectures, selectedId]
   );
 
+  async function handleRegenerateMap() {
+    if (!activeLecture || regenerating) {
+      return;
+    }
+    setRegenerating(true);
+    setError("");
+    try {
+      const updated = await regenerateMindMap(activeLecture.id);
+      setLectures((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item))
+      );
+    } catch (err) {
+      setError(extractApiErrorMessage(err).message);
+    } finally {
+      setRegenerating(false);
+    }
+  }
+
+  function handleExportJson() {
+    if (!activeLecture) {
+      return;
+    }
+    const payload = JSON.stringify(
+      {
+        lectureId: activeLecture.id,
+        title: activeLecture.title,
+        subject: activeLecture.subject,
+        nodes: activeLecture.conceptNodes,
+        edges: activeLecture.conceptEdges,
+      },
+      null,
+      2
+    );
+    const blob = new Blob([payload], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `mind-map-${activeLecture.id}.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-3xl font-bold text-foreground">Mind Maps</h1>
           <p className="mt-1.5 text-muted-foreground">
-            Explore interactive concept hierarchies and topic relationships generated from your lectures.
+            Explore, regenerate, and export interactive concept hierarchies generated from your lectures.
           </p>
         </div>
 
@@ -135,7 +187,7 @@ export default function MindMapsPage() {
                 )}
               </div>
               <CardDescription className="mt-1">
-                Drag nodes, scroll to zoom, and pan across connected concepts.
+                Drag nodes, scroll to zoom, pan across connected concepts, or regenerate graph links.
               </CardDescription>
             </div>
 
@@ -154,15 +206,39 @@ export default function MindMapsPage() {
               </select>
 
               {activeLecture && (
-                <Button
-                  render={<Link href={`/lectures/${activeLecture.id}`} />}
-                  nativeButton={false}
-                  variant="outline"
-                  size="sm"
-                >
-                  Open Lecture
-                  <ArrowRight size={14} />
-                </Button>
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={regenerating || activeLecture.status !== "ready"}
+                    onClick={() => void handleRegenerateMap()}
+                  >
+                    <RefreshCw
+                      size={14}
+                      className={regenerating ? "animate-spin" : ""}
+                    />
+                    Regenerate Map
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleExportJson}
+                  >
+                    <Download size={14} />
+                    Export JSON
+                  </Button>
+                  <Button
+                    render={<Link href={`/lectures/${activeLecture.id}`} />}
+                    nativeButton={false}
+                    variant="outline"
+                    size="sm"
+                  >
+                    Open Lecture
+                    <ArrowRight size={14} />
+                  </Button>
+                </>
               )}
             </div>
           </CardHeader>

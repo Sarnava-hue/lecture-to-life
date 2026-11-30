@@ -961,3 +961,447 @@ def generate_structured_study_note(
         summary_mode=summary_mode,
         explanation_level=explanation_level,
     )
+
+
+class GeneratedCustomFlashcardItem(BaseModel):
+    front: str
+    back: str
+    hint: str | None = None
+    topic: str = ""
+    source_ref: str = ""
+
+
+class GeneratedCustomFlashcardList(BaseModel):
+    flashcards: list[GeneratedCustomFlashcardItem] = Field(default_factory=list)
+
+
+class GeneratedCustomQuizQuestion(BaseModel):
+    question_type: Literal[
+        "mcq",
+        "true_false",
+        "fill_blank",
+        "short_answer",
+        "long_answer",
+        "conceptual",
+        "numerical",
+    ] = "mcq"
+    topic: str = ""
+    question: str
+    options: list[str] = Field(default_factory=list)
+    correct_index: int = 0
+    correct_answer: str = ""
+    explanation: str = ""
+    source_ref: str = ""
+
+
+class GeneratedCustomQuizPayload(BaseModel):
+    title: str
+    questions: list[GeneratedCustomQuizQuestion] = Field(default_factory=list)
+
+
+class GeneratedConceptMapPayload(BaseModel):
+    nodes: list[GeneratedConceptNode] = Field(default_factory=list)
+    edges: list[GeneratedConceptEdge] = Field(default_factory=list)
+
+
+def generate_custom_flashcards(
+    *,
+    title: str,
+    subject: str,
+    extracted_text: str,
+    segments: list[dict[str, Any]],
+    topic: str = "",
+    difficulty: str = "Medium",
+    count: int = 6,
+    client: genai.Client | None = None,
+) -> list[dict[str, Any]]:
+    """Generate targeted active-recall flashcards grounded in a lecture."""
+    active_client = _get_client(client)
+    context = "\n\n".join(
+        f"[{seg.get('reference', '')} | {seg.get('label', '')}]\n{seg.get('text', '')}"
+        for seg in segments[:30]
+    )[:24_000] or extracted_text[:24_000]
+
+    if active_client is not None and context.strip():
+        topic_clause = f" concentrating on topic '{topic}'" if topic.strip() else ""
+        prompt = (
+            f"Generate {count} '{difficulty}' difficulty flashcards from lecture '{title}' "
+            f"(subject: '{subject}'){topic_clause}. "
+            "Each flashcard must include front, back, hint, topic, and exact source_ref.\n\n"
+            f"LECTURE CONTENT:\n{context}"
+        )
+        try:
+            response = _generate_with_model_fallback(
+                active_client,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=GeneratedCustomFlashcardList,
+                    temperature=0.3,
+                ),
+            )
+            parsed = getattr(response, "parsed", None)
+            if parsed is None and getattr(response, "text", None):
+                parsed = GeneratedCustomFlashcardList.model_validate_json(
+                    response.text
+                )
+            if parsed and parsed.flashcards:
+                return [
+                    {
+                        "front": c.front.strip(),
+                        "back": c.back.strip(),
+                        "hint": c.hint.strip() if c.hint else None,
+                        "topic": (c.topic or topic or subject)[:150],
+                        "difficulty": difficulty,
+                        "source_ref": c.source_ref[:255],
+                    }
+                    for c in parsed.flashcards[:count]
+                    if c.front.strip() and c.back.strip()
+                ]
+        except Exception as exc:
+            logger.warning("Gemini flashcard generation failed; using deterministic cards: %s", exc)
+
+    results: list[dict[str, Any]] = []
+    source_segs = [s for s in segments if str(s.get("text") or "").strip()]
+    if topic.strip():
+        topic_lower = topic.strip().lower()
+        matching = [
+            s
+            for s in source_segs
+            if topic_lower in f"{s.get('label', '')} {s.get('text', '')}".lower()
+        ]
+        if matching:
+            source_segs = matching
+
+    for idx in range(count):
+        if source_segs:
+            seg = source_segs[idx % len(source_segs)]
+            label = str(seg.get("label") or f"Section {idx + 1}")
+            ref = str(seg.get("reference") or f"Section {idx + 1}")
+            seg_text = str(seg.get("text") or "").strip()
+            sentences = [
+                s.strip()
+                for s in re.split(r"(?<=[.!?])\s+", seg_text)
+                if len(s.strip()) > 15
+            ]
+            answer = (
+                sentences[idx % len(sentences)]
+                if sentences
+                else seg_text[:400]
+            )
+            front = (
+                f"[{difficulty}] Explain key idea in '{label}' ({topic or title}):"
+                if idx % 2 == 0
+                else f"What does {title} state regarding {topic or label}?"
+            )
+            results.append(
+                {
+                    "front": front,
+                    "back": answer,
+                    "hint": f"Check {ref}" if ref else None,
+                    "topic": (topic or label)[:150],
+                    "difficulty": difficulty,
+                    "source_ref": ref[:255],
+                }
+            )
+    return results
+
+
+def generate_custom_quiz(
+    *,
+    title: str,
+    subject: str,
+    extracted_text: str,
+    segments: list[dict[str, Any]],
+    topic: str = "",
+    difficulty: str = "Medium",
+    question_count: int = 5,
+    question_types: list[str] | None = None,
+    client: genai.Client | None = None,
+) -> dict[str, Any]:
+    """Generate a configurable multi-type quiz grounded in lecture content."""
+    requested_types = [
+        qt
+        for qt in (question_types or ["mcq"])
+        if qt
+        in {
+            "mcq",
+            "true_false",
+            "fill_blank",
+            "short_answer",
+            "long_answer",
+            "conceptual",
+            "numerical",
+        }
+    ] or ["mcq"]
+
+    active_client = _get_client(client)
+    context = "\n\n".join(
+        f"[{seg.get('reference', '')} | {seg.get('label', '')}]\n{seg.get('text', '')}"
+        for seg in segments[:35]
+    )[:26_000] or extracted_text[:26_000]
+
+    if active_client is not None and context.strip():
+        type_list = ", ".join(requested_types)
+        topic_note = f" focusing on '{topic}'" if topic.strip() else ""
+        prompt = (
+            f"Create a '{difficulty}' difficulty assessment quiz of {question_count} questions "
+            f"from lecture '{title}' (subject: '{subject}'){topic_note}.\n"
+            f"Mix ONLY these question types cleanly: [{type_list}].\n"
+            "- For 'mcq' and 'numerical': provide 4 options, 0-based correct_index, and correct_answer matching the right option.\n"
+            "- For 'true_false': provide options=['True','False'] and valid correct_index.\n"
+            "- For 'fill_blank', 'short_answer', 'long_answer', 'conceptual': leave options=[] and put the canonical model answer in correct_answer.\n"
+            "Preserve accurate source_ref and topic labels.\n\n"
+            f"LECTURE CONTENT:\n{context}"
+        )
+        try:
+            response = _generate_with_model_fallback(
+                active_client,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=GeneratedCustomQuizPayload,
+                    temperature=0.3,
+                ),
+            )
+            parsed = getattr(response, "parsed", None)
+            if parsed is None and getattr(response, "text", None):
+                parsed = GeneratedCustomQuizPayload.model_validate_json(
+                    response.text
+                )
+            if parsed and parsed.questions:
+                return {
+                    "title": parsed.title or f"{title} — Custom Quiz",
+                    "questions": [q.model_dump() for q in parsed.questions[:question_count]],
+                }
+        except Exception as exc:
+            logger.warning("Gemini custom quiz failed; using deterministic quiz: %s", exc)
+
+    pool = [s for s in segments if str(s.get("text") or "").strip()]
+    if topic.strip():
+        t_low = topic.strip().lower()
+        filtered = [
+            s
+            for s in pool
+            if t_low in f"{s.get('label', '')} {s.get('text', '')}".lower()
+        ]
+        if filtered:
+            pool = filtered
+    if not pool and extracted_text.strip():
+        pool = [{"label": title, "reference": "Overview", "text": extracted_text[:600]}]
+
+    questions: list[dict[str, Any]] = []
+    for idx in range(question_count):
+        if not pool:
+            break
+        qtype = requested_types[idx % len(requested_types)]
+        seg = pool[idx % len(pool)]
+        label = str(seg.get("label") or f"Section {idx + 1}")
+        ref = str(seg.get("reference") or f"Section {idx + 1}")
+        seg_text = str(seg.get("text") or "").strip()
+        sentences = [
+            s.strip()
+            for s in re.split(r"(?<=[.!?])\s+", seg_text)
+            if len(s.strip()) > 15
+        ]
+        sentence = (sentences[0] if sentences else seg_text[:180]).rstrip(".")
+        q_topic = (topic or label or subject)[:150]
+
+        if qtype == "true_false":
+            questions.append(
+                {
+                    "question_type": "true_false",
+                    "topic": q_topic,
+                    "question": f"True or False: {sentence}.",
+                    "options": ["True", "False"],
+                    "correct_index": 0,
+                    "correct_answer": "True",
+                    "explanation": f"Verified directly in {ref}: {sentence}.",
+                    "source_ref": ref,
+                }
+            )
+        elif qtype == "fill_blank":
+            words = [w.strip(".,;:()") for w in sentence.split() if len(w.strip(".,;:()")) >= 5]
+            target_word = words[min(2, len(words) - 1)] if words else "concept"
+            blanked = sentence.replace(target_word, "_____", 1)
+            questions.append(
+                {
+                    "question_type": "fill_blank",
+                    "topic": q_topic,
+                    "question": f"Fill in the blank: {blanked}.",
+                    "options": [],
+                    "correct_index": 0,
+                    "correct_answer": target_word,
+                    "explanation": f"Missing term from {ref}: '{target_word}' ({sentence}.).",
+                    "source_ref": ref,
+                }
+            )
+        elif qtype in {"short_answer", "long_answer", "conceptual"}:
+            prefix = (
+                "Explain conceptually"
+                if qtype == "conceptual"
+                else "Write a detailed response on"
+                if qtype == "long_answer"
+                else "Briefly explain"
+            )
+            questions.append(
+                {
+                    "question_type": qtype,
+                    "topic": q_topic,
+                    "question": f"{prefix} '{label}' based on {title}.",
+                    "options": [],
+                    "correct_index": 0,
+                    "correct_answer": sentence,
+                    "explanation": f"Key reference ({ref}): {sentence}.",
+                    "source_ref": ref,
+                }
+            )
+        elif qtype == "numerical":
+            nums = re.findall(r"\b\d+(?:\.\d+)?\b", seg_text)
+            if nums:
+                ans = nums[0]
+                questions.append(
+                    {
+                        "question_type": "numerical",
+                        "topic": q_topic,
+                        "question": f"Which numeric value appears in '{label}' ({sentence[:90]}...)?",
+                        "options": [ans, f"{float(ans) + 2:g}", f"{max(0.0, float(ans) - 1):g}", "100"],
+                        "correct_index": 0,
+                        "correct_answer": ans,
+                        "explanation": f"Stated in {ref}: {sentence}.",
+                        "source_ref": ref,
+                    }
+                )
+            else:
+                questions.append(
+                    {
+                        "question_type": "numerical",
+                        "topic": q_topic,
+                        "question": f"How many primary concepts are emphasized in {label}?",
+                        "options": [sentence[:110], "Zero core principles", "Only historical dates", "Unbounded random parameters"],
+                        "correct_index": 0,
+                        "correct_answer": sentence[:110],
+                        "explanation": f"Grounded in {ref}: {sentence}.",
+                        "source_ref": ref,
+                    }
+                )
+        else:
+            snippet = sentence[:140]
+            questions.append(
+                {
+                    "question_type": "mcq",
+                    "topic": q_topic,
+                    "question": f"Which option accurately captures '{label}' ({difficulty})?",
+                    "options": [
+                        f"{snippet}.",
+                        f"It contradicts core principles of {subject}.",
+                        "It states the mechanism plays no role.",
+                        "It applies exclusively outside academic study.",
+                    ],
+                    "correct_index": 0,
+                    "correct_answer": f"{snippet}.",
+                    "explanation": f"Supported by {ref}: {snippet}.",
+                    "source_ref": ref,
+                }
+            )
+
+    quiz_title = f"{title} — {topic} Assessment" if topic.strip() else f"{title} — {difficulty} Practice"
+    return {
+        "title": quiz_title[:255],
+        "questions": questions,
+    }
+
+
+def generate_concept_map(
+    *,
+    title: str,
+    subject: str,
+    extracted_text: str,
+    segments: list[dict[str, Any]],
+    client: genai.Client | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Generate hierarchical concept_nodes and concept_edges for React Flow."""
+    active_client = _get_client(client)
+    context = "\n\n".join(
+        f"[{seg.get('reference', '')} | {seg.get('label', '')}]\n{seg.get('text', '')}"
+        for seg in segments[:25]
+    )[:24_000] or extracted_text[:24_000]
+
+    if active_client is not None and context.strip():
+        prompt = (
+            f"Build an educational concept map for '{title}' (subject: '{subject}'). "
+            "Produce 6-10 hierarchical nodes (root at x=250, y=20, kind='root'; branches at y=150; leaves at y=280) "
+            "and descriptive labeled edges connecting them.\n\n"
+            f"LECTURE CONTENT:\n{context}"
+        )
+        try:
+            response = _generate_with_model_fallback(
+                active_client,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=GeneratedConceptMapPayload,
+                    temperature=0.3,
+                ),
+            )
+            parsed = getattr(response, "parsed", None)
+            if parsed is None and getattr(response, "text", None):
+                parsed = GeneratedConceptMapPayload.model_validate_json(
+                    response.text
+                )
+            if parsed and parsed.nodes:
+                return (
+                    [n.model_dump() for n in parsed.nodes],
+                    [e.model_dump() for e in parsed.edges],
+                )
+        except Exception as exc:
+            logger.warning("Gemini concept map generation failed; using deterministic map: %s", exc)
+
+    nodes: list[dict[str, Any]] = [
+        {"id": "root", "label": title[:48], "x": 260, "y": 20, "kind": "root"}
+    ]
+    edges: list[dict[str, Any]] = []
+    branches = segments[:5] if segments else [{"label": subject, "reference": "Core", "text": extracted_text[:200]}]
+    spacing = 520 / max(1, len(branches))
+    for idx, seg in enumerate(branches, start=1):
+        branch_id = f"branch-{idx}"
+        bx = round(40 + (idx - 0.5) * spacing)
+        label = str(seg.get("label") or f"Concept {idx}")[:38]
+        ref = str(seg.get("reference") or "")[:24]
+        nodes.append(
+            {"id": branch_id, "label": label, "x": bx, "y": 150, "kind": "branch"}
+        )
+        edges.append(
+            {
+                "id": f"e-root-{idx}",
+                "source": "root",
+                "target": branch_id,
+                "label": ref or "covers",
+            }
+        )
+        words = [
+            w.strip(".,;:()")
+            for w in str(seg.get("text") or "").split()
+            if len(w.strip(".,;:()")) > 6
+        ]
+        if words:
+            leaf_id = f"leaf-{idx}"
+            nodes.append(
+                {
+                    "id": leaf_id,
+                    "label": words[0].capitalize()[:32],
+                    "x": bx,
+                    "y": 280,
+                    "kind": "leaf",
+                }
+            )
+            edges.append(
+                {
+                    "id": f"e-leaf-{idx}",
+                    "source": branch_id,
+                    "target": leaf_id,
+                    "label": "key term",
+                }
+            )
+    return nodes, edges
+

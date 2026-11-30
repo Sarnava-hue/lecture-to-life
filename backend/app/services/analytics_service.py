@@ -20,6 +20,7 @@ from app.schemas.study import (
     RecommendedActivitySchema,
     SubjectMasteryPointSchema,
     UpcomingRevisionSchema,
+    WeakAreaSchema,
     WeeklyStudyPointSchema,
 )
 
@@ -244,6 +245,88 @@ def _build_upcoming_revisions(
             )
 
     return revisions[:6]
+
+
+def _build_weak_areas(
+    doc_by_id: dict[int, Document],
+    flashcards: list[Flashcard],
+    quizzes: list[Quiz],
+    attempts: list[QuizAttempt],
+) -> list[WeakAreaSchema]:
+    """Identify weak topics & lectures needing reinforcement from quiz misses & low SM-2 ease."""
+    weak_list: list[WeakAreaSchema] = []
+    seen_topics: set[str] = set()
+    quiz_map = {q.id: q for q in quizzes}
+
+    for attempt in reversed(attempts):
+        quiz = quiz_map.get(attempt.quiz_id)
+        doc = doc_by_id.get(quiz.document_id) if quiz else None
+        if quiz is None or doc is None:
+            continue
+        for topic_name in getattr(attempt, "weak_topics", None) or []:
+            key = f"{doc.id}:{topic_name.lower()}"
+            if key in seen_topics:
+                continue
+            seen_topics.add(key)
+            weak_list.append(
+                WeakAreaSchema(
+                    topic=topic_name,
+                    lectureId=str(doc.id),
+                    lectureTitle=doc.title or doc.filename,
+                    subject=doc.subject or "General",
+                    masteryPercent=attempt.score_percent,
+                    reason=f"Missed during '{quiz.title}' ({attempt.score_percent}%)",
+                    href=f"/tutor?lectureId={doc.id}",
+                )
+            )
+            if len(weak_list) >= 6:
+                return weak_list
+
+        if attempt.score_percent < 75:
+            key = f"quiz:{quiz.id}"
+            if key not in seen_topics:
+                seen_topics.add(key)
+                weak_list.append(
+                    WeakAreaSchema(
+                        topic=quiz.topic or quiz.title,
+                        lectureId=str(doc.id),
+                        lectureTitle=doc.title or doc.filename,
+                        subject=doc.subject or "General",
+                        masteryPercent=attempt.score_percent,
+                        reason=f"Latest score {attempt.score_percent}% — revisit notes or retake quiz",
+                        href=f"/quizzes?lectureId={doc.id}",
+                    )
+                )
+
+    struggling_cards_by_doc: dict[int, list[Flashcard]] = defaultdict(list)
+    for card in flashcards:
+        if card.mastery == "learning" or card.ease_factor < 2.2:
+            struggling_cards_by_doc[card.document_id].append(card)
+
+    for doc_id, cards in struggling_cards_by_doc.items():
+        if len(weak_list) >= 6:
+            break
+        doc = doc_by_id.get(doc_id)
+        if doc is None:
+            continue
+        sample_topic = next((c.topic for c in cards if c.topic), doc.title or doc.filename)
+        key = f"fc:{doc.id}:{sample_topic.lower()}"
+        if key in seen_topics:
+            continue
+        seen_topics.add(key)
+        weak_list.append(
+            WeakAreaSchema(
+                topic=sample_topic,
+                lectureId=str(doc.id),
+                lectureTitle=doc.title or doc.filename,
+                subject=doc.subject or "General",
+                masteryPercent=40,
+                reason=f"{len(cards)} flashcard(s) marked hard/learning",
+                href=f"/flashcards?lectureId={doc.id}",
+            )
+        )
+
+    return weak_list[:6]
 
 
 def compute_user_analytics(db: Session, user: User) -> dict:
@@ -481,6 +564,12 @@ def compute_user_analytics(db: Session, user: User) -> dict:
         quizzes=quizzes,
         latest_score_by_quiz=latest_score_by_quiz,
     )
+    weak_areas = _build_weak_areas(
+        doc_by_id=doc_by_id,
+        flashcards=flashcards,
+        quizzes=quizzes,
+        attempts=attempts,
+    )
 
     return {
         "user_name": user.name or user.email.split("@")[0],
@@ -508,6 +597,7 @@ def compute_user_analytics(db: Session, user: User) -> dict:
         "recommended_activities": recommended_activities,
         "upcoming_revisions": upcoming_revisions,
         "continue_learning": continue_learning,
+        "weak_areas": weak_areas,
     }
 
 
@@ -525,6 +615,7 @@ def build_progress_response(db: Session, user: User) -> ProgressAnalyticsRespons
         totalQuizzes=data["total_quizzes"],
         averageQuizScore=data["average_quiz_score"],
         streakDays=data["streak_days"],
+        weakAreas=data["weak_areas"],
     )
 
 
@@ -555,4 +646,5 @@ def build_dashboard_response(db: Session, user: User) -> DashboardSummaryRespons
         continueLearning=data["continue_learning"],
         weeklyStudy=data["weekly_study"],
         subjectMastery=data["subject_mastery"],
+        weakAreas=data["weak_areas"],
     )

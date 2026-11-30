@@ -1942,6 +1942,54 @@
         }
       }
     },
+    "/api/v1/lectures/{lecture_id}/mind-map": {
+      "post": {
+        "tags": [
+          "Lectures"
+        ],
+        "summary": "Regenerate Lecture Mind Map",
+        "description": "Regenerate concept map nodes and edges for an owned ready lecture.",
+        "operationId": "regenerate_lecture_mind_map_api_v1_lectures__lecture_id__mind_map_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "lecture_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Lecture Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LectureResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/notes": {
       "get": {
         "tags": [
@@ -2269,7 +2317,7 @@
           "Flashcards"
         ],
         "summary": "List Flashcards",
-        "description": "List flashcards for the authenticated user, optionally filtered by lecture.",
+        "description": "List flashcards for the user with optional spaced-repetition and tag filters.",
         "operationId": "list_flashcards_api_v1_flashcards_get",
         "security": [
           {
@@ -2292,6 +2340,58 @@
                 }
               ],
               "title": "Lecture Id"
+            }
+          },
+          {
+            "name": "due_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Due Only"
+            }
+          },
+          {
+            "name": "bookmarked_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Bookmarked Only"
+            }
+          },
+          {
+            "name": "difficulty",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Difficulty"
+            }
+          },
+          {
+            "name": "topic",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Topic"
             }
           }
         ],
@@ -2368,6 +2468,154 @@
         }
       }
     },
+    "/api/v1/flashcards/generate": {
+      "post": {
+        "tags": [
+          "Flashcards"
+        ],
+        "summary": "Generate Flashcards For Lecture",
+        "description": "Generate targeted flashcards from an owned lecture and persist them.",
+        "operationId": "generate_flashcards_for_lecture_api_v1_flashcards_generate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateFlashcardsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FlashcardResponse"
+                  },
+                  "type": "array",
+                  "title": "Response Generate Flashcards For Lecture Api V1 Flashcards Generate Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/flashcards/{flashcard_id}": {
+      "patch": {
+        "tags": [
+          "Flashcards"
+        ],
+        "summary": "Update Flashcard",
+        "description": "Update bookmark/known state, content, topic, or difficulty on an owned flashcard.",
+        "operationId": "update_flashcard_api_v1_flashcards__flashcard_id__patch",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "flashcard_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Flashcard Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateFlashcardRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlashcardResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Flashcards"
+        ],
+        "summary": "Delete Flashcard",
+        "description": "Delete a flashcard owned by the authenticated user.",
+        "operationId": "delete_flashcard_api_v1_flashcards__flashcard_id__delete",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "flashcard_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Flashcard Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/flashcards/{flashcard_id}/review": {
       "post": {
         "tags": [
@@ -2426,54 +2674,13 @@
         }
       }
     },
-    "/api/v1/flashcards/{flashcard_id}": {
-      "delete": {
-        "tags": [
-          "Flashcards"
-        ],
-        "summary": "Delete Flashcard",
-        "description": "Delete a flashcard owned by the authenticated user.",
-        "operationId": "delete_flashcard_api_v1_flashcards__flashcard_id__delete",
-        "security": [
-          {
-            "OAuth2PasswordBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "flashcard_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "title": "Flashcard Id"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/quizzes": {
       "get": {
         "tags": [
           "Quizzes"
         ],
         "summary": "List Quizzes",
-        "description": "List practice quizzes owned by the authenticated user.",
+        "description": "List practice & exam quizzes owned by the authenticated user.",
         "operationId": "list_quizzes_api_v1_quizzes_get",
         "security": [
           {
@@ -2525,6 +2732,125 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/quizzes/attempts": {
+      "get": {
+        "tags": [
+          "Quizzes"
+        ],
+        "summary": "List Quiz Attempts",
+        "description": "Return chronological quiz attempt history and missed weak topics.",
+        "operationId": "list_quiz_attempts_api_v1_quizzes_attempts_get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "quiz_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Quiz Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 30,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/QuizAttemptHistoryItem"
+                  },
+                  "title": "Response List Quiz Attempts Api V1 Quizzes Attempts Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/quizzes/generate": {
+      "post": {
+        "tags": [
+          "Quizzes"
+        ],
+        "summary": "Generate Custom Quiz Endpoint",
+        "description": "Generate a customizable multi-question-type quiz or timed exam for a lecture.",
+        "operationId": "generate_custom_quiz_endpoint_api_v1_quizzes_generate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateQuizRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuizResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
       }
     },
     "/api/v1/quizzes/{quiz_id}/check": {
@@ -2591,7 +2917,7 @@
           "Quizzes"
         ],
         "summary": "Submit Quiz Attempt",
-        "description": "Grade a submitted quiz attempt server-side and record analytics.",
+        "description": "Grade a submitted quiz attempt server-side, identify weak topics, and record analytics.",
         "operationId": "submit_quiz_attempt_api_v1_quizzes__quiz_id__attempt_post",
         "security": [
           {
@@ -2735,6 +3061,238 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/planner/tasks": {
+      "get": {
+        "tags": [
+          "Study Planner"
+        ],
+        "summary": "List Planner Tasks",
+        "description": "List scheduled study tasks for the authenticated user ordered by date.",
+        "operationId": "list_planner_tasks_api_v1_planner_tasks_get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StudyPlanTaskResponse"
+                  },
+                  "title": "Response List Planner Tasks Api V1 Planner Tasks Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Study Planner"
+        ],
+        "summary": "Create Planner Task",
+        "description": "Create a custom scheduled study task linked optionally to a lecture.",
+        "operationId": "create_planner_task_api_v1_planner_tasks_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateStudyPlanTaskRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyPlanTaskResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/planner/auto-schedule": {
+      "post": {
+        "tags": [
+          "Study Planner"
+        ],
+        "summary": "Auto Schedule Study Plan",
+        "description": "Auto-generate study tasks for weak areas, due flashcards, and pending revisions.",
+        "operationId": "auto_schedule_study_plan_api_v1_planner_auto_schedule_post",
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/StudyPlanTaskResponse"
+                  },
+                  "type": "array",
+                  "title": "Response Auto Schedule Study Plan Api V1 Planner Auto Schedule Post"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/planner/tasks/{task_id}": {
+      "patch": {
+        "tags": [
+          "Study Planner"
+        ],
+        "summary": "Update Planner Task",
+        "description": "Update a study task's schedule, priority, or completion state.",
+        "operationId": "update_planner_task_api_v1_planner_tasks__task_id__patch",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Task Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateStudyPlanTaskRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyPlanTaskResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Study Planner"
+        ],
+        "summary": "Delete Planner Task",
+        "description": "Delete an owned study planner task.",
+        "operationId": "delete_planner_task_api_v1_planner_tasks__task_id__delete",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Task Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -3284,6 +3842,24 @@
               }
             ],
             "title": "Hint"
+          },
+          "topic": {
+            "type": "string",
+            "maxLength": 150,
+            "title": "Topic",
+            "default": ""
+          },
+          "difficulty": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Difficulty",
+            "default": "Medium"
+          },
+          "sourceRef": {
+            "type": "string",
+            "maxLength": 255,
+            "title": "Sourceref",
+            "default": ""
           }
         },
         "type": "object",
@@ -3293,6 +3869,85 @@
           "back"
         ],
         "title": "CreateFlashcardRequest"
+      },
+      "CreateStudyPlanTaskRequest": {
+        "properties": {
+          "lectureId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lectureid"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "subject": {
+            "type": "string",
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Subject",
+            "default": "General"
+          },
+          "taskType": {
+            "type": "string",
+            "enum": [
+              "revision",
+              "flashcards",
+              "quiz",
+              "reading",
+              "custom"
+            ],
+            "title": "Tasktype",
+            "default": "revision"
+          },
+          "scheduledDate": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduleddate"
+          },
+          "durationMinutes": {
+            "type": "integer",
+            "maximum": 480.0,
+            "minimum": 5.0,
+            "title": "Durationminutes",
+            "default": 30
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "title": "Priority",
+            "default": "medium"
+          },
+          "notes": {
+            "type": "string",
+            "title": "Notes",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "title": "CreateStudyPlanTaskRequest"
       },
       "DashboardSummaryResponse": {
         "properties": {
@@ -3426,6 +4081,13 @@
             },
             "type": "array",
             "title": "Subjectmastery"
+          },
+          "weakAreas": {
+            "items": {
+              "$ref": "#/components/schemas/WeakAreaSchema"
+            },
+            "type": "array",
+            "title": "Weakareas"
           }
         },
         "type": "object",
@@ -3489,6 +4151,31 @@
             ],
             "title": "Hint"
           },
+          "topic": {
+            "type": "string",
+            "title": "Topic",
+            "default": ""
+          },
+          "difficulty": {
+            "type": "string",
+            "title": "Difficulty",
+            "default": "Medium"
+          },
+          "sourceRef": {
+            "type": "string",
+            "title": "Sourceref",
+            "default": ""
+          },
+          "isBookmarked": {
+            "type": "boolean",
+            "title": "Isbookmarked",
+            "default": false
+          },
+          "isKnown": {
+            "type": "boolean",
+            "title": "Isknown",
+            "default": false
+          },
           "mastery": {
             "type": "string",
             "enum": [
@@ -3501,6 +4188,37 @@
           "nextReviewLabel": {
             "type": "string",
             "title": "Nextreviewlabel"
+          },
+          "nextReviewAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextreviewat"
+          },
+          "isDue": {
+            "type": "boolean",
+            "title": "Isdue",
+            "default": true
+          },
+          "intervalDays": {
+            "type": "integer",
+            "title": "Intervaldays",
+            "default": 0
+          },
+          "repetitions": {
+            "type": "integer",
+            "title": "Repetitions",
+            "default": 0
+          },
+          "easeFactor": {
+            "type": "number",
+            "title": "Easefactor",
+            "default": 2.5
           }
         },
         "type": "object",
@@ -3652,6 +4370,112 @@
           "email"
         ],
         "title": "ForgotPasswordRequest"
+      },
+      "GenerateFlashcardsRequest": {
+        "properties": {
+          "lectureId": {
+            "type": "string",
+            "title": "Lectureid"
+          },
+          "topic": {
+            "type": "string",
+            "maxLength": 150,
+            "title": "Topic",
+            "default": ""
+          },
+          "difficulty": {
+            "type": "string",
+            "maxLength": 20,
+            "title": "Difficulty",
+            "default": "Medium"
+          },
+          "count": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Count",
+            "default": 5
+          }
+        },
+        "type": "object",
+        "required": [
+          "lectureId"
+        ],
+        "title": "GenerateFlashcardsRequest"
+      },
+      "GenerateQuizRequest": {
+        "properties": {
+          "lectureId": {
+            "type": "string",
+            "title": "Lectureid"
+          },
+          "topic": {
+            "type": "string",
+            "maxLength": 150,
+            "title": "Topic",
+            "default": ""
+          },
+          "difficulty": {
+            "type": "string",
+            "enum": [
+              "Easy",
+              "Medium",
+              "Hard"
+            ],
+            "title": "Difficulty",
+            "default": "Medium"
+          },
+          "questionCount": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Questioncount",
+            "default": 5
+          },
+          "questionTypes": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "mcq",
+                "true_false",
+                "fill_blank",
+                "short_answer",
+                "long_answer",
+                "conceptual",
+                "numerical"
+              ]
+            },
+            "type": "array",
+            "title": "Questiontypes"
+          },
+          "timeLimitMinutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 180.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timelimitminutes"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "practice",
+              "exam"
+            ],
+            "title": "Mode",
+            "default": "practice"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lectureId"
+        ],
+        "title": "GenerateQuizRequest"
       },
       "GenerateStudyNoteRequest": {
         "properties": {
@@ -4377,6 +5201,13 @@
             "type": "integer",
             "title": "Streakdays",
             "default": 0
+          },
+          "weakAreas": {
+            "items": {
+              "$ref": "#/components/schemas/WeakAreaSchema"
+            },
+            "type": "array",
+            "title": "Weakareas"
           }
         },
         "type": "object",
@@ -4390,6 +5221,76 @@
         ],
         "title": "ProgressAnalyticsResponse"
       },
+      "QuizAttemptHistoryItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "quizId": {
+            "type": "string",
+            "title": "Quizid"
+          },
+          "quizTitle": {
+            "type": "string",
+            "title": "Quiztitle"
+          },
+          "lectureId": {
+            "type": "string",
+            "title": "Lectureid"
+          },
+          "subject": {
+            "type": "string",
+            "title": "Subject"
+          },
+          "mode": {
+            "type": "string",
+            "title": "Mode"
+          },
+          "scorePercent": {
+            "type": "integer",
+            "title": "Scorepercent"
+          },
+          "correctCount": {
+            "type": "integer",
+            "title": "Correctcount"
+          },
+          "totalQuestions": {
+            "type": "integer",
+            "title": "Totalquestions"
+          },
+          "elapsedSeconds": {
+            "type": "integer",
+            "title": "Elapsedseconds"
+          },
+          "weakTopics": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Weaktopics"
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "quizId",
+          "quizTitle",
+          "lectureId",
+          "subject",
+          "mode",
+          "scorePercent",
+          "correctCount",
+          "totalQuestions",
+          "elapsedSeconds",
+          "createdAt"
+        ],
+        "title": "QuizAttemptHistoryItem"
+      },
       "QuizCheckQuestionRequest": {
         "properties": {
           "questionId": {
@@ -4397,15 +5298,32 @@
             "title": "Questionid"
           },
           "selectedIndex": {
-            "type": "integer",
-            "minimum": 0.0,
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Selectedindex"
+          },
+          "answerText": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answertext"
           }
         },
         "type": "object",
         "required": [
-          "questionId",
-          "selectedIndex"
+          "questionId"
         ],
         "title": "QuizCheckQuestionRequest"
       },
@@ -4414,6 +5332,25 @@
           "id": {
             "type": "string",
             "title": "Id"
+          },
+          "questionType": {
+            "type": "string",
+            "enum": [
+              "mcq",
+              "true_false",
+              "fill_blank",
+              "short_answer",
+              "long_answer",
+              "conceptual",
+              "numerical"
+            ],
+            "title": "Questiontype",
+            "default": "mcq"
+          },
+          "topic": {
+            "type": "string",
+            "title": "Topic",
+            "default": ""
           },
           "question": {
             "type": "string",
@@ -4468,6 +5405,25 @@
             "type": "string",
             "title": "Questionid"
           },
+          "questionType": {
+            "type": "string",
+            "enum": [
+              "mcq",
+              "true_false",
+              "fill_blank",
+              "short_answer",
+              "long_answer",
+              "conceptual",
+              "numerical"
+            ],
+            "title": "Questiontype",
+            "default": "mcq"
+          },
+          "topic": {
+            "type": "string",
+            "title": "Topic",
+            "default": ""
+          },
           "selectedIndex": {
             "anyOf": [
               {
@@ -4479,9 +5435,31 @@
             ],
             "title": "Selectedindex"
           },
+          "answerText": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answertext"
+          },
           "correctIndex": {
             "type": "integer",
             "title": "Correctindex"
+          },
+          "correctAnswer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correctanswer"
           },
           "isCorrect": {
             "type": "boolean",
@@ -4537,9 +5515,50 @@
             ],
             "title": "Difficulty"
           },
+          "topic": {
+            "type": "string",
+            "title": "Topic",
+            "default": ""
+          },
+          "timeLimitSeconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timelimitseconds"
+          },
+          "quizMode": {
+            "type": "string",
+            "enum": [
+              "practice",
+              "exam"
+            ],
+            "title": "Quizmode",
+            "default": "practice"
+          },
           "estimatedMinutes": {
             "type": "integer",
             "title": "Estimatedminutes"
+          },
+          "attemptCount": {
+            "type": "integer",
+            "title": "Attemptcount",
+            "default": 0
+          },
+          "bestScore": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bestscore"
           },
           "questions": {
             "items": {
@@ -5176,6 +6195,103 @@
         ],
         "title": "StudyNoteSectionSchema"
       },
+      "StudyPlanTaskResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "lectureId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lectureid"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "subject": {
+            "type": "string",
+            "title": "Subject"
+          },
+          "taskType": {
+            "type": "string",
+            "enum": [
+              "revision",
+              "flashcards",
+              "quiz",
+              "reading",
+              "custom"
+            ],
+            "title": "Tasktype"
+          },
+          "scheduledDate": {
+            "type": "string",
+            "title": "Scheduleddate"
+          },
+          "durationMinutes": {
+            "type": "integer",
+            "title": "Durationminutes"
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "title": "Priority"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "completed",
+              "skipped"
+            ],
+            "title": "Status"
+          },
+          "notes": {
+            "type": "string",
+            "title": "Notes",
+            "default": ""
+          },
+          "completedAt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completedat"
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "subject",
+          "taskType",
+          "scheduledDate",
+          "durationMinutes",
+          "priority",
+          "status",
+          "createdAt"
+        ],
+        "title": "StudyPlanTaskResponse"
+      },
       "SubjectCreate": {
         "properties": {
           "name": {
@@ -5322,11 +6438,27 @@
             "type": "object",
             "title": "Answers"
           },
+          "textAnswers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Textanswers"
+          },
           "elapsedSeconds": {
             "type": "integer",
             "minimum": 0.0,
             "title": "Elapsedseconds",
             "default": 0
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "practice",
+              "exam"
+            ],
+            "title": "Mode",
+            "default": "practice"
           }
         },
         "type": "object",
@@ -5334,6 +6466,17 @@
       },
       "SubmitQuizResponse": {
         "properties": {
+          "attemptId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attemptid"
+          },
           "quizId": {
             "type": "string",
             "title": "Quizid"
@@ -5349,6 +6492,13 @@
           "totalQuestions": {
             "type": "integer",
             "title": "Totalquestions"
+          },
+          "weakTopics": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Weaktopics"
           },
           "results": {
             "items": {
@@ -5741,6 +6891,96 @@
         ],
         "title": "UpcomingRevisionSchema"
       },
+      "UpdateFlashcardRequest": {
+        "properties": {
+          "front": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Front"
+          },
+          "back": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Back"
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint"
+          },
+          "topic": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 150
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic"
+          },
+          "difficulty": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 20
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Difficulty"
+          },
+          "isBookmarked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isbookmarked"
+          },
+          "isKnown": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Isknown"
+          }
+        },
+        "type": "object",
+        "title": "UpdateFlashcardRequest"
+      },
       "UpdateLectureRequest": {
         "properties": {
           "title": {
@@ -6095,6 +7335,124 @@
         },
         "type": "object",
         "title": "UpdateStudyNoteRequest"
+      },
+      "UpdateStudyPlanTaskRequest": {
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 150,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          },
+          "taskType": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "revision",
+                  "flashcards",
+                  "quiz",
+                  "reading",
+                  "custom"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tasktype"
+          },
+          "scheduledDate": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scheduleddate"
+          },
+          "durationMinutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 480.0,
+                "minimum": 5.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Durationminutes"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "high",
+                  "medium",
+                  "low"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priority"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "completed",
+                  "skipped"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          }
+        },
+        "type": "object",
+        "title": "UpdateStudyPlanTaskRequest"
       },
       "UploadLectureResponse": {
         "properties": {
@@ -6460,6 +7818,55 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WeakAreaSchema": {
+        "properties": {
+          "topic": {
+            "type": "string",
+            "title": "Topic"
+          },
+          "lectureId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lectureid"
+          },
+          "lectureTitle": {
+            "type": "string",
+            "title": "Lecturetitle",
+            "default": ""
+          },
+          "subject": {
+            "type": "string",
+            "title": "Subject"
+          },
+          "masteryPercent": {
+            "type": "integer",
+            "title": "Masterypercent"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "href": {
+            "type": "string",
+            "title": "Href"
+          }
+        },
+        "type": "object",
+        "required": [
+          "topic",
+          "subject",
+          "masteryPercent",
+          "reason",
+          "href"
+        ],
+        "title": "WeakAreaSchema"
       },
       "WeeklyStudyPointSchema": {
         "properties": {

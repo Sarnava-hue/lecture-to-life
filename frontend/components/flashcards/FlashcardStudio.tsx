@@ -2,13 +2,19 @@
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import {
+  Bookmark,
+  Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Eye,
   Lightbulb,
   Loader2,
   Plus,
   RotateCcw,
+  Shuffle,
   Sparkles,
+  Wand2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -35,11 +41,13 @@ import {
   createFlashcard,
   fetchFlashcards,
   fetchLectures,
+  generateFlashcards,
   reviewFlashcard,
+  updateFlashcard,
 } from "@/lib/services/study-service";
 import type { Flashcard, FlashcardMastery, Lecture } from "@/types/study";
 
-type MasteryFilter = "all" | FlashcardMastery;
+type MasteryFilter = "all" | "due" | "bookmarked" | FlashcardMastery;
 
 const masteryBadgeLabel: Record<FlashcardMastery, string> = {
   new: "New",
@@ -132,8 +140,19 @@ export default function FlashcardStudio({
   const [newFront, setNewFront] = useState("");
   const [newBack, setNewBack] = useState("");
   const [newHint, setNewHint] = useState("");
+  const [newTopic, setNewTopic] = useState("");
+  const [newDifficulty, setNewDifficulty] = useState("Medium");
   const [submittingCard, setSubmittingCard] = useState(false);
   const [formError, setFormError] = useState("");
+
+  const [genOpen, setGenOpen] = useState(false);
+  const [genLectureId, setGenLectureId] = useState(() =>
+    mockMode ? (lecturesData[0]?.id ?? "1") : ""
+  );
+  const [genTopic, setGenTopic] = useState("");
+  const [genDifficulty, setGenDifficulty] = useState("Medium");
+  const [genCount, setGenCount] = useState(5);
+  const [generatingCards, setGeneratingCards] = useState(false);
 
   useEffect(() => {
     if (mockMode) {
@@ -146,9 +165,12 @@ export default function FlashcardStudio({
         if (cancelled) {
           return;
         }
+        const readyLectures = loadedLectures.filter((l) => l.status === "ready");
         setCards(loadedCards);
-        setLectures(loadedLectures);
-        setNewLectureId((prev) => prev || loadedLectures[0]?.id || "");
+        setLectures(readyLectures);
+        const firstId = readyLectures[0]?.id || loadedLectures[0]?.id || "";
+        setNewLectureId((prev) => prev || firstId);
+        setGenLectureId((prev) => prev || firstId);
         setLoadError("");
       })
       .catch((err) => {
@@ -171,9 +193,16 @@ export default function FlashcardStudio({
     return cards.filter((card) => {
       const matchesLecture =
         lectureFilter === "all" || card.lectureId === lectureFilter;
-      const matchesMastery =
-        masteryFilter === "all" || card.mastery === masteryFilter;
-      return matchesLecture && matchesMastery;
+      if (!matchesLecture) {
+        return false;
+      }
+      if (masteryFilter === "due") {
+        return card.isDue ?? card.mastery !== "mastered";
+      }
+      if (masteryFilter === "bookmarked") {
+        return Boolean(card.isBookmarked);
+      }
+      return masteryFilter === "all" || card.mastery === masteryFilter;
     });
   }, [cards, lectureFilter, masteryFilter]);
 
@@ -250,7 +279,7 @@ export default function FlashcardStudio({
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
-      if (addOpen || sessionDone || !currentCard) {
+      if (addOpen || genOpen || sessionDone || !currentCard) {
         return;
       }
 
@@ -278,7 +307,7 @@ export default function FlashcardStudio({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [addOpen, currentCard, handleRate, isFlipped, sessionDone]);
+  }, [addOpen, genOpen, currentCard, handleRate, isFlipped, sessionDone]);
 
   function resetSession(nextLecture = lectureFilter, nextMastery = masteryFilter) {
     setLectureFilter(nextLecture);
@@ -288,6 +317,45 @@ export default function FlashcardStudio({
     setShowHint(false);
     setReviewedCount(0);
     setSessionDone(false);
+  }
+
+  function handleShuffleDeck() {
+    setCards((prev) => {
+      const next = [...prev];
+      for (let i = next.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [next[i], next[j]] = [next[j], next[i]];
+      }
+      return next;
+    });
+    setCurrentIndex(0);
+    setIsFlipped(false);
+    setShowHint(false);
+    setSessionDone(false);
+  }
+
+  async function handleToggleFlag(
+    card: Flashcard,
+    field: "isBookmarked" | "isKnown"
+  ) {
+    const nextVal = !Boolean(card[field]);
+    const prevCard = card;
+    setCards((prev) =>
+      prev.map((item) =>
+        item.id === card.id ? { ...item, [field]: nextVal } : item
+      )
+    );
+    try {
+      const updated = await updateFlashcard(card.id, { [field]: nextVal });
+      setCards((prev) =>
+        prev.map((item) => (item.id === card.id ? updated : item))
+      );
+    } catch (err) {
+      setCards((prev) =>
+        prev.map((item) => (item.id === card.id ? prevCard : item))
+      );
+      setLoadError(extractApiErrorMessage(err).message);
+    }
   }
 
   async function handleAddCard(event: FormEvent<HTMLFormElement>) {
@@ -304,12 +372,15 @@ export default function FlashcardStudio({
         front: newFront.trim(),
         back: newBack.trim(),
         hint: newHint.trim() || undefined,
+        topic: newTopic.trim() || undefined,
+        difficulty: newDifficulty,
       });
 
       setCards((prev) => [created, ...prev]);
       setNewFront("");
       setNewBack("");
       setNewHint("");
+      setNewTopic("");
       setAddOpen(false);
       setCurrentIndex(0);
       setSessionDone(false);
@@ -318,6 +389,34 @@ export default function FlashcardStudio({
       setFormError(extractApiErrorMessage(err).message);
     } finally {
       setSubmittingCard(false);
+    }
+  }
+
+  async function handleGenerateCards(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!genLectureId || generatingCards) {
+      return;
+    }
+    setGeneratingCards(true);
+    setFormError("");
+    try {
+      const generated = await generateFlashcards({
+        lectureId: genLectureId,
+        topic: genTopic.trim() || undefined,
+        difficulty: genDifficulty,
+        count: genCount,
+      });
+      setCards((prev) => [...generated, ...prev]);
+      setGenTopic("");
+      setGenOpen(false);
+      setLectureFilter(genLectureId);
+      setCurrentIndex(0);
+      setSessionDone(false);
+      setIsFlipped(false);
+    } catch (err) {
+      setFormError(extractApiErrorMessage(err).message);
+    } finally {
+      setGeneratingCards(false);
     }
   }
 
@@ -334,19 +433,41 @@ export default function FlashcardStudio({
         <div>
           <h1 className="text-3xl font-bold text-foreground">Flashcards</h1>
           <p className="mt-1.5 text-muted-foreground">
-            Reinforce key concepts with active recall and spaced repetition.
+            Reinforce key concepts with active recall, topic tags, and SM-2 spaced repetition.
           </p>
         </div>
 
-        <Button
-          type="button"
-          disabled={lectures.length === 0}
-          onClick={() => setAddOpen(true)}
-          className="h-10 shrink-0 rounded-xl px-4 text-sm font-semibold"
-        >
-          <Plus size={17} />
-          Add Flashcard
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={deck.length < 2}
+            onClick={handleShuffleDeck}
+            className="h-10 rounded-xl px-3.5 text-sm"
+          >
+            <Shuffle size={15} />
+            Shuffle
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={lectures.length === 0}
+            onClick={() => setGenOpen(true)}
+            className="h-10 rounded-xl px-3.5 text-sm"
+          >
+            <Wand2 size={15} />
+            Generate Deck
+          </Button>
+          <Button
+            type="button"
+            disabled={lectures.length === 0}
+            onClick={() => setAddOpen(true)}
+            className="h-10 shrink-0 rounded-xl px-4 text-sm font-semibold"
+          >
+            <Plus size={17} />
+            Add Flashcard
+          </Button>
+        </div>
       </div>
 
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -370,20 +491,26 @@ export default function FlashcardStudio({
         </div>
 
         <div className="flex flex-wrap gap-2">
-          {(["all", "new", "learning", "mastered"] as MasteryFilter[]).map(
-            (filter) => (
-              <Button
-                key={filter}
-                type="button"
-                size="sm"
-                variant={masteryFilter === filter ? "default" : "outline"}
-                onClick={() => resetSession(lectureFilter, filter)}
-                className="rounded-full capitalize"
-              >
-                {filter === "all" ? "All Cards" : masteryBadgeLabel[filter]}
-              </Button>
-            )
-          )}
+          {(
+            ["all", "due", "bookmarked", "new", "learning", "mastered"] as MasteryFilter[]
+          ).map((filter) => (
+            <Button
+              key={filter}
+              type="button"
+              size="sm"
+              variant={masteryFilter === filter ? "default" : "outline"}
+              onClick={() => resetSession(lectureFilter, filter)}
+              className="rounded-full capitalize"
+            >
+              {filter === "all"
+                ? "All Cards"
+                : filter === "due"
+                  ? "Due Review"
+                  : filter === "bookmarked"
+                    ? "Bookmarked"
+                    : masteryBadgeLabel[filter]}
+            </Button>
+          ))}
         </div>
       </div>
 
@@ -411,7 +538,7 @@ export default function FlashcardStudio({
               No flashcards in this filter
             </h2>
             <p className="text-sm text-muted-foreground">
-              Switch your lecture or mastery filter, or create a new flashcard.
+              Switch your lecture or mastery filter, or create/generate flashcards.
             </p>
             <div className="pt-2">
               <Button
@@ -466,10 +593,40 @@ export default function FlashcardStudio({
                 <Badge variant="outline">
                   {masteryBadgeLabel[currentCard.mastery]}
                 </Badge>
+                {currentCard.topic && (
+                  <Badge variant="outline">{currentCard.topic}</Badge>
+                )}
+                {currentCard.difficulty && (
+                  <Badge variant="outline">{currentCard.difficulty}</Badge>
+                )}
               </div>
-              <CardDescription className="text-xs">
-                {currentCard.lectureTitle} · {currentCard.nextReviewLabel}
-              </CardDescription>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <CardDescription className="mr-1 text-xs">
+                  {currentCard.lectureTitle} · {currentCard.nextReviewLabel}
+                  {currentCard.sourceRef ? ` · ${currentCard.sourceRef}` : ""}
+                </CardDescription>
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant={currentCard.isBookmarked ? "default" : "ghost"}
+                  onClick={() =>
+                    void handleToggleFlag(currentCard, "isBookmarked")
+                  }
+                  aria-label="Bookmark flashcard"
+                >
+                  <Bookmark size={13} />
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant={currentCard.isKnown ? "secondary" : "outline"}
+                  onClick={() => void handleToggleFlag(currentCard, "isKnown")}
+                >
+                  <Check size={12} />
+                  {currentCard.isKnown ? "Known" : "Mark Known"}
+                </Button>
+              </div>
             </CardHeader>
 
             <CardContent className="space-y-6 px-6">
@@ -488,7 +645,9 @@ export default function FlashcardStudio({
 
                 <span className="mt-6 inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                   <Eye size={14} />
-                  {isFlipped ? "Click to show question" : "Click or press Space to reveal answer"}
+                  {isFlipped
+                    ? "Click to show question"
+                    : "Click or press Space to reveal answer"}
                 </span>
               </button>
 
@@ -552,6 +711,39 @@ export default function FlashcardStudio({
                   Reveal Answer
                 </Button>
               )}
+
+              <div className="flex items-center justify-between border-t border-border pt-3">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={safeIndex === 0}
+                  onClick={() => {
+                    setCurrentIndex((idx) => Math.max(0, idx - 1));
+                    setIsFlipped(false);
+                    setShowHint(false);
+                  }}
+                >
+                  <ChevronLeft size={15} />
+                  Previous
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={safeIndex + 1 >= deck.length}
+                  onClick={() => {
+                    setCurrentIndex((idx) =>
+                      Math.min(deck.length - 1, idx + 1)
+                    );
+                    setIsFlipped(false);
+                    setShowHint(false);
+                  }}
+                >
+                  Next
+                  <ChevronRight size={15} />
+                </Button>
+              </div>
             </CardContent>
           </Card>
         </div>
@@ -583,6 +775,35 @@ export default function FlashcardStudio({
                   </option>
                 ))}
               </select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <label htmlFor="new-card-topic" className="text-xs font-medium">
+                  Topic
+                </label>
+                <Input
+                  id="new-card-topic"
+                  value={newTopic}
+                  onChange={(e) => setNewTopic(e.target.value)}
+                  placeholder="e.g. Regularization"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="new-card-diff" className="text-xs font-medium">
+                  Difficulty
+                </label>
+                <select
+                  id="new-card-diff"
+                  value={newDifficulty}
+                  onChange={(e) => setNewDifficulty(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-border bg-background px-3 text-sm"
+                >
+                  <option value="Easy">Easy</option>
+                  <option value="Medium">Medium</option>
+                  <option value="Hard">Hard</option>
+                </select>
+              </div>
             </div>
 
             <div className="space-y-1.5">
@@ -643,6 +864,93 @@ export default function FlashcardStudio({
               <Button type="submit" disabled={submittingCard}>
                 {submittingCard && <Loader2 size={14} className="animate-spin" />}
                 Save Flashcard
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={genOpen} onOpenChange={setGenOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Generate Targeted Flashcards</DialogTitle>
+            <DialogDescription>
+              Create AI active-recall cards for a specific lecture topic and difficulty.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleGenerateCards} className="space-y-4">
+            <div className="space-y-1.5">
+              <label htmlFor="gen-card-lecture" className="text-xs font-medium">
+                Lecture
+              </label>
+              <select
+                id="gen-card-lecture"
+                value={genLectureId}
+                onChange={(e) => setGenLectureId(e.target.value)}
+                className="h-9 w-full rounded-lg border border-border bg-background px-3 text-sm"
+              >
+                {lectures.map((lecture) => (
+                  <option key={lecture.id} value={lecture.id}>
+                    {lecture.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor="gen-card-topic" className="text-xs font-medium">
+                Topic Focus (Optional)
+              </label>
+              <Input
+                id="gen-card-topic"
+                value={genTopic}
+                onChange={(e) => setGenTopic(e.target.value)}
+                placeholder="Leave blank for entire lecture"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <label htmlFor="gen-card-diff" className="text-xs font-medium">
+                  Difficulty
+                </label>
+                <select
+                  id="gen-card-diff"
+                  value={genDifficulty}
+                  onChange={(e) => setGenDifficulty(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-border bg-background px-3 text-sm"
+                >
+                  <option value="Easy">Easy</option>
+                  <option value="Medium">Medium</option>
+                  <option value="Hard">Hard</option>
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <label htmlFor="gen-card-count" className="text-xs font-medium">
+                  Card Count
+                </label>
+                <Input
+                  id="gen-card-count"
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={genCount}
+                  onChange={(e) =>
+                    setGenCount(Math.min(20, Math.max(1, Number(e.target.value) || 5)))
+                  }
+                />
+              </div>
+            </div>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setGenOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={generatingCards}>
+                {generatingCards && <Loader2 size={14} className="animate-spin" />}
+                Generate Cards
               </Button>
             </DialogFooter>
           </form>

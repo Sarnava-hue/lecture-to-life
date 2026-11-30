@@ -32,6 +32,19 @@ class Quiz(Base):
         server_default="Medium",
         nullable=False,
     )
+    topic: Mapped[str] = mapped_column(
+        String(150),
+        default="",
+        server_default="",
+        nullable=False,
+    )
+    time_limit_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    quiz_mode: Mapped[str] = mapped_column(
+        String(20),
+        default="practice",
+        server_default="practice",
+        nullable=False,
+    )
     estimated_minutes: Mapped[int] = mapped_column(
         Integer,
         default=5,
@@ -71,9 +84,22 @@ class QuizQuestion(Base):
         index=True,
     )
     question_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    question_type: Mapped[str] = mapped_column(
+        String(32),
+        default="mcq",
+        server_default="mcq",
+        nullable=False,
+    )
+    topic: Mapped[str] = mapped_column(
+        String(150),
+        default="",
+        server_default="",
+        nullable=False,
+    )
     question: Mapped[str] = mapped_column(Text, nullable=False)
     options: Mapped[list[str]] = mapped_column(JSONVariant, nullable=False)
     correct_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    correct_answer: Mapped[str | None] = mapped_column(Text, nullable=True)
     explanation: Mapped[str] = mapped_column(Text, nullable=False, default="")
     source_ref: Mapped[str] = mapped_column(String(255), nullable=False, default="")
 
@@ -101,6 +127,22 @@ class QuizAttempt(Base):
     total_questions: Mapped[int] = mapped_column(Integer, nullable=False)
     score_percent: Mapped[int] = mapped_column(Integer, nullable=False)
     elapsed_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    mode: Mapped[str] = mapped_column(
+        String(20),
+        default="practice",
+        server_default="practice",
+        nullable=False,
+    )
+    weak_topics: Mapped[list[str]] = mapped_column(
+        JSONVariant,
+        default=list,
+        nullable=False,
+    )
+    question_results: Mapped[list[dict]] = mapped_column(
+        JSONVariant,
+        default=list,
+        nullable=False,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),

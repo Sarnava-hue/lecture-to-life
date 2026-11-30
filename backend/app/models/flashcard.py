@@ -1,6 +1,15 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text, func
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -25,6 +34,36 @@ class Flashcard(Base):
     front: Mapped[str] = mapped_column(Text, nullable=False)
     back: Mapped[str] = mapped_column(Text, nullable=False)
     hint: Mapped[str | None] = mapped_column(Text, nullable=True)
+    topic: Mapped[str] = mapped_column(
+        String(150),
+        default="",
+        server_default="",
+        nullable=False,
+    )
+    difficulty: Mapped[str] = mapped_column(
+        String(20),
+        default="Medium",
+        server_default="Medium",
+        nullable=False,
+    )
+    source_ref: Mapped[str] = mapped_column(
+        String(255),
+        default="",
+        server_default="",
+        nullable=False,
+    )
+    is_bookmarked: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="false",
+        nullable=False,
+    )
+    is_known: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default="false",
+        nullable=False,
+    )
 
     mastery: Mapped[str] = mapped_column(
         String(20),

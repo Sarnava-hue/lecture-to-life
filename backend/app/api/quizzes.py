@@ -1,37 +1,115 @@
+import re
+from collections import defaultdict
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.dependencies import get_current_user
 from app.db.dependencies import get_db
 from app.models.document import Document
-from app.models.quiz import Quiz, QuizAttempt
+from app.models.quiz import Quiz, QuizAttempt, QuizQuestion
 from app.models.tutor import StudyActivityLog
 from app.models.user import User
+from app.schemas.document import format_uploaded_at
 from app.schemas.study import (
+    GenerateQuizRequest,
+    QuizAttemptHistoryItem,
     QuizCheckQuestionRequest,
     QuizDifficulty,
     QuizQuestionResponse,
     QuizQuestionResultSchema,
+    QuizQuestionType,
     QuizResponse,
     SubmitQuizRequest,
     SubmitQuizResponse,
 )
+from app.services.gemini_service import generate_custom_quiz
 
 router = APIRouter(
     prefix="/api/v1/quizzes",
     tags=["Quizzes"],
 )
 
+_ALLOWED_QTYPES = {
+    "mcq",
+    "true_false",
+    "fill_blank",
+    "short_answer",
+    "long_answer",
+    "conceptual",
+    "numerical",
+}
 
-def _to_quiz_response(quiz: Quiz, doc: Document) -> QuizResponse:
+
+def _normalize_qtype(raw: str | None) -> QuizQuestionType:
+    if raw in _ALLOWED_QTYPES:
+        return raw  # type: ignore[return-value]
+    return "mcq"
+
+
+def _evaluate_question_answer(
+    question: QuizQuestion,
+    selected_index: int | None,
+    answer_text: str | None,
+) -> QuizQuestionResultSchema:
+    qtype = _normalize_qtype(getattr(question, "question_type", "mcq"))
+    topic = getattr(question, "topic", "") or ""
+    options = list(question.options or [])
+    canonical_text = getattr(question, "correct_answer", None) or (
+        options[question.correct_index]
+        if options and 0 <= question.correct_index < len(options)
+        else ""
+    )
+
+    if options and qtype in {"mcq", "true_false", "numerical"}:
+        is_correct = selected_index is not None and selected_index == question.correct_index
+    else:
+        submitted = (answer_text or "").strip().lower()
+        canonical_low = (canonical_text or "").strip().lower()
+        if not submitted or not canonical_low:
+            is_correct = False
+        elif canonical_low in submitted or submitted in canonical_low:
+            is_correct = True
+        else:
+            ref_tokens = {
+                w
+                for w in re.findall(r"[a-z0-9]{3,}", canonical_low)
+                if w not in {"the", "and", "for", "that", "with", "this"}
+            }
+            sub_tokens = set(re.findall(r"[a-z0-9]{3,}", submitted))
+            if ref_tokens:
+                overlap_ratio = len(ref_tokens & sub_tokens) / len(ref_tokens)
+                is_correct = overlap_ratio >= 0.4
+            else:
+                is_correct = submitted == canonical_low
+
+    return QuizQuestionResultSchema(
+        questionId=str(question.id),
+        questionType=qtype,
+        topic=topic,
+        selectedIndex=selected_index,
+        answerText=answer_text,
+        correctIndex=question.correct_index,
+        correctAnswer=canonical_text,
+        isCorrect=is_correct,
+        explanation=question.explanation,
+        sourceRef=question.source_ref,
+    )
+
+
+def _to_quiz_response(
+    quiz: Quiz,
+    doc: Document,
+    attempt_scores: list[int] | None = None,
+) -> QuizResponse:
     difficulty: QuizDifficulty = (
         quiz.difficulty
         if quiz.difficulty in {"Easy", "Medium", "Hard"}
         else "Medium"
     )
+    scores = attempt_scores or []
     return QuizResponse(
         id=str(quiz.id),
         lectureId=str(quiz.document_id),
@@ -39,10 +117,17 @@ def _to_quiz_response(quiz: Quiz, doc: Document) -> QuizResponse:
         subject=doc.subject or "General",
         title=quiz.title,
         difficulty=difficulty,
+        topic=getattr(quiz, "topic", "") or "",
+        timeLimitSeconds=getattr(quiz, "time_limit_seconds", None),
+        quizMode="exam" if getattr(quiz, "quiz_mode", "practice") == "exam" else "practice",
         estimatedMinutes=quiz.estimated_minutes,
+        attemptCount=len(scores),
+        bestScore=max(scores) if scores else None,
         questions=[
             QuizQuestionResponse(
                 id=str(q.id),
+                questionType=_normalize_qtype(getattr(q, "question_type", "mcq")),
+                topic=getattr(q, "topic", "") or "",
                 question=q.question,
                 options=list(q.options),
                 correctIndex=None,
@@ -60,7 +145,7 @@ def list_quizzes(
     db: Annotated[Session, Depends(get_db)],
     lecture_id: int | None = Query(default=None, ge=1),
 ):
-    """List practice quizzes owned by the authenticated user."""
+    """List practice & exam quizzes owned by the authenticated user."""
     stmt = (
         select(Quiz, Document)
         .join(Document, Quiz.document_id == Document.id)
@@ -72,7 +157,161 @@ def list_quizzes(
 
     stmt = stmt.order_by(Quiz.created_at.desc(), Quiz.id.desc())
     rows = db.execute(stmt).all()
-    return [_to_quiz_response(quiz, doc) for quiz, doc in rows]
+    quiz_ids = [quiz.id for quiz, _doc in rows]
+    scores_by_quiz: dict[int, list[int]] = defaultdict(list)
+    if quiz_ids:
+        attempt_rows = db.execute(
+            select(QuizAttempt.quiz_id, QuizAttempt.score_percent).where(
+                QuizAttempt.user_id == current_user.id,
+                QuizAttempt.quiz_id.in_(quiz_ids),
+            )
+        ).all()
+        for qid, score in attempt_rows:
+            scores_by_quiz[qid].append(int(score))
+
+    return [
+        _to_quiz_response(quiz, doc, attempt_scores=scores_by_quiz.get(quiz.id))
+        for quiz, doc in rows
+    ]
+
+
+@router.get("/attempts", response_model=list[QuizAttemptHistoryItem])
+def list_quiz_attempts(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    quiz_id: int | None = Query(default=None, ge=1),
+    limit: int = Query(default=30, ge=1, le=100),
+):
+    """Return chronological quiz attempt history and missed weak topics."""
+    stmt = (
+        select(QuizAttempt, Quiz, Document)
+        .join(Quiz, QuizAttempt.quiz_id == Quiz.id)
+        .join(Document, Quiz.document_id == Document.id)
+        .where(QuizAttempt.user_id == current_user.id)
+    )
+    if quiz_id is not None:
+        stmt = stmt.where(QuizAttempt.quiz_id == quiz_id)
+    stmt = stmt.order_by(QuizAttempt.created_at.desc(), QuizAttempt.id.desc()).limit(limit)
+
+    rows = db.execute(stmt).all()
+    return [
+        QuizAttemptHistoryItem(
+            id=str(attempt.id),
+            quizId=str(quiz.id),
+            quizTitle=quiz.title,
+            lectureId=str(doc.id),
+            subject=doc.subject or "General",
+            mode=getattr(attempt, "mode", "practice") or "practice",
+            scorePercent=attempt.score_percent,
+            correctCount=attempt.correct_count,
+            totalQuestions=attempt.total_questions,
+            elapsedSeconds=attempt.elapsed_seconds,
+            weakTopics=list(getattr(attempt, "weak_topics", None) or []),
+            createdAt=format_uploaded_at(attempt.created_at),
+        )
+        for attempt, quiz, doc in rows
+    ]
+
+
+@router.post(
+    "/generate",
+    response_model=QuizResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def generate_custom_quiz_endpoint(
+    payload: GenerateQuizRequest,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Generate a customizable multi-question-type quiz or timed exam for a lecture."""
+    try:
+        doc_id = int(payload.lecture_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid lectureId.",
+        ) from exc
+
+    doc = db.scalar(
+        select(Document).where(
+            Document.id == doc_id,
+            Document.user_id == current_user.id,
+        )
+    )
+    if doc is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Lecture not found.",
+        )
+
+    gemini_client = getattr(request.app.state, "gemini_client", None)
+    generated = generate_custom_quiz(
+        title=doc.title or doc.filename,
+        subject=doc.subject or "General",
+        extracted_text=doc.extracted_text or doc.summary or "",
+        segments=list(doc.segments or []),
+        topic=payload.topic.strip(),
+        difficulty=payload.difficulty,
+        question_count=payload.question_count,
+        question_types=list(payload.question_types),
+        client=gemini_client,
+    )
+
+    if not generated.get("questions"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Lecture contains insufficient extracted text to generate a quiz.",
+        )
+
+    time_limit_seconds = (
+        payload.time_limit_minutes * 60 if payload.time_limit_minutes else None
+    )
+    est_minutes = payload.time_limit_minutes or max(
+        2, len(generated["questions"]) * 2
+    )
+
+    quiz = Quiz(
+        user_id=current_user.id,
+        document_id=doc.id,
+        title=str(generated["title"])[:255],
+        difficulty=payload.difficulty,
+        topic=payload.topic.strip()[:150],
+        time_limit_seconds=time_limit_seconds,
+        quiz_mode=payload.mode,
+        estimated_minutes=est_minutes,
+    )
+    db.add(quiz)
+    db.flush()
+
+    for q_idx, q in enumerate(generated["questions"]):
+        options = list(q.get("options") or [])
+        safe_correct = (
+            min(max(0, int(q.get("correct_index", 0))), len(options) - 1)
+            if options
+            else 0
+        )
+        db.add(
+            QuizQuestion(
+                quiz_id=quiz.id,
+                question_index=q_idx,
+                question_type=_normalize_qtype(q.get("question_type")),
+                topic=str(q.get("topic") or payload.topic or doc.subject or "")[:150],
+                question=str(q.get("question") or ""),
+                options=options,
+                correct_index=safe_correct,
+                correct_answer=str(q.get("correct_answer") or "") or None,
+                explanation=str(q.get("explanation") or ""),
+                source_ref=str(q.get("source_ref") or "")[:255],
+            )
+        )
+
+    db.commit()
+    quiz = db.scalar(
+        select(Quiz).options(selectinload(Quiz.questions)).where(Quiz.id == quiz.id)
+    )
+    assert quiz is not None
+    return _to_quiz_response(quiz, doc, attempt_scores=[])
 
 
 @router.post("/{quiz_id}/check", response_model=QuizQuestionResultSchema)
@@ -104,13 +343,10 @@ def check_quiz_question(
             detail="Quiz question not found.",
         )
 
-    return QuizQuestionResultSchema(
-        questionId=str(question.id),
-        selectedIndex=payload.selected_index,
-        correctIndex=question.correct_index,
-        isCorrect=payload.selected_index == question.correct_index,
-        explanation=question.explanation,
-        sourceRef=question.source_ref,
+    return _evaluate_question_answer(
+        question=question,
+        selected_index=payload.selected_index,
+        answer_text=payload.answer_text,
     )
 
 
@@ -121,7 +357,7 @@ def submit_quiz_attempt(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    """Grade a submitted quiz attempt server-side and record analytics."""
+    """Grade a submitted quiz attempt server-side, identify weak topics, and record analytics."""
     quiz = db.scalar(
         select(Quiz)
         .options(selectinload(Quiz.questions))
@@ -135,21 +371,29 @@ def submit_quiz_attempt(
 
     results: list[QuizQuestionResultSchema] = []
     correct_count = 0
+    weak_topics: list[str] = []
+    seen_weak: set[str] = set()
+
     for question in quiz.questions:
-        selected = payload.answers.get(str(question.id))
-        is_correct = selected == question.correct_index
-        if is_correct:
-            correct_count += 1
-        results.append(
-            QuizQuestionResultSchema(
-                questionId=str(question.id),
-                selectedIndex=selected,
-                correctIndex=question.correct_index,
-                isCorrect=is_correct,
-                explanation=question.explanation,
-                sourceRef=question.source_ref,
-            )
+        qid = str(question.id)
+        graded = _evaluate_question_answer(
+            question=question,
+            selected_index=payload.answers.get(qid),
+            answer_text=payload.text_answers.get(qid),
         )
+        if graded.is_correct:
+            correct_count += 1
+        else:
+            label = (
+                getattr(question, "topic", "")
+                or question.source_ref
+                or quiz.topic
+                or quiz.title
+            ).strip()
+            if label and label not in seen_weak:
+                seen_weak.add(label)
+                weak_topics.append(label)
+        results.append(graded)
 
     total_questions = len(quiz.questions)
     score_percent = (
@@ -166,6 +410,9 @@ def submit_quiz_attempt(
         total_questions=total_questions,
         score_percent=score_percent,
         elapsed_seconds=payload.elapsed_seconds,
+        mode=payload.mode,
+        weak_topics=weak_topics,
+        question_results=[r.model_dump(by_alias=True) for r in results],
     )
     db.add(attempt)
     db.add(
@@ -178,11 +425,14 @@ def submit_quiz_attempt(
         )
     )
     db.commit()
+    db.refresh(attempt)
 
     return SubmitQuizResponse(
+        attemptId=str(attempt.id),
         quizId=str(quiz.id),
         scorePercent=score_percent,
         correctCount=correct_count,
         totalQuestions=total_questions,
+        weakTopics=weak_topics,
         results=results,
     )

@@ -225,12 +225,33 @@ export interface Flashcard {
   front: string;
   back: string;
   hint?: string;
+  topic?: string;
+  difficulty?: string;
+  sourceRef?: string;
+  isBookmarked?: boolean;
+  isKnown?: boolean;
   mastery: FlashcardMastery;
   nextReviewLabel: string;
+  nextReviewAt?: string | null;
+  isDue?: boolean;
+  intervalDays?: number;
+  repetitions?: number;
+  easeFactor?: number;
 }
+
+export type QuizQuestionType =
+  | "mcq"
+  | "true_false"
+  | "fill_blank"
+  | "short_answer"
+  | "long_answer"
+  | "conceptual"
+  | "numerical";
 
 export interface QuizQuestion {
   id: string;
+  questionType?: QuizQuestionType;
+  topic?: string;
   question: string;
   options: string[];
   correctIndex?: number | null;
@@ -245,8 +266,38 @@ export interface Quiz {
   subject: string;
   title: string;
   difficulty: "Easy" | "Medium" | "Hard";
+  topic?: string;
+  timeLimitSeconds?: number | null;
+  quizMode?: "practice" | "exam";
   estimatedMinutes: number;
+  attemptCount?: number;
+  bestScore?: number | null;
   questions: QuizQuestion[];
+}
+
+export interface StudyPlanTask {
+  id: string;
+  lectureId?: string | null;
+  title: string;
+  subject: string;
+  taskType: "revision" | "flashcards" | "quiz" | "reading" | "custom";
+  scheduledDate: string;
+  durationMinutes: number;
+  priority: "high" | "medium" | "low";
+  status: "pending" | "completed" | "skipped";
+  notes?: string;
+  completedAt?: string | null;
+  createdAt: string;
+}
+
+export interface WeakArea {
+  topic: string;
+  lectureId?: string | null;
+  lectureTitle?: string;
+  subject: string;
+  masteryPercent: number;
+  reason: string;
+  href: string;
 }
 
 export interface TutorCitation {

@@ -47,7 +47,7 @@ from app.schemas.notes import (
     SummarizeLectureRequest,
 )
 from app.services.analytics_service import get_lecture_counts
-from app.services.gemini_service import generate_lecture_summary
+from app.services.gemini_service import generate_concept_map, generate_lecture_summary
 from app.utils.file_utils import (
     delete_stored_file,
     resolve_safe_stored_path,
@@ -755,6 +755,44 @@ def summarize_lecture(
         keyTakeaways=list(entry.get("keyTakeaways") or []),
         sections=list(entry.get("sections") or []),
         updatedAt=updated_at,
+    )
+
+
+@router.post("/{lecture_id}/mind-map", response_model=LectureResponse)
+def regenerate_lecture_mind_map(
+    lecture_id: int,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Regenerate concept map nodes and edges for an owned ready lecture."""
+    document = _get_owned_lecture_or_404(lecture_id, current_user.id, db)
+    if document.status != "ready":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Lecture processing must finish before regenerating its concept map.",
+        )
+
+    gemini_client = getattr(request.app.state, "gemini_client", None)
+    nodes, edges = generate_concept_map(
+        title=document.title or document.filename,
+        subject=document.subject or "General",
+        extracted_text=document.extracted_text or document.summary or "",
+        segments=list(document.segments or []),
+        client=gemini_client,
+    )
+    document.concept_nodes = nodes
+    document.concept_edges = edges
+    db.commit()
+
+    document = _get_owned_lecture_or_404(lecture_id, current_user.id, db)
+    fc_counts, quiz_counts = get_lecture_counts(db, [document.id])
+    latest_jobs = _get_latest_jobs_map(db, [document.id])
+    return document_to_lecture_response(
+        document,
+        flashcard_count=fc_counts.get(document.id, 0),
+        quiz_count=quiz_counts.get(document.id, 0),
+        latest_job=latest_jobs.get(document.id),
     )
 
 

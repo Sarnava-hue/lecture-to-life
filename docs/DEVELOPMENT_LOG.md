@@ -62,3 +62,10 @@
 - Added `POST /api/v1/lectures/{id}/summarize` generating and caching 6 summary modes (`quick`, `detailed`, `topic`, `chapter`, `exam`, `revision`) across 4 explanation depths (`Beginner`, `Intermediate`, `Advanced`, `University`).
 - Built `/api/v1/notes` CRUD + search + `/generate` + binary `/export?format=pdf|docx` powered by `PyMuPDF` and `python-docx`, with editable sections, definitions, formulas, examples, comparisons, pros/cons, exam points, highlights, and personal annotations.
 - Upgraded `rag_service.py` with PostgreSQL `pgvector` cosine `<=>` acceleration (with automatic Python hybrid fallback), lexical + bigram reranking, out-of-scope guardrails, and `lecture` vs. `general` mode + `responseStyle` framing across `/api/v1/tutor`, `LectureDetailTabs.tsx`, `/notes`, and `TutorWorkspace.tsx`.
+
+## Step 5 — Interactive Flashcards, Multi-Type Quiz/Exam Engine, Mind Maps, Weak Areas & Study Planner
+
+- Added Alembic revision `d4e5f6a7b8c3` extending `flashcards` (`topic`, `difficulty`, `source_ref`, `is_bookmarked`, `is_known`), `quizzes` / `quiz_questions` / `quiz_attempts` (`question_type`, `correct_answer`, `time_limit_seconds`, `quiz_mode`, `weak_topics`, `question_results`), and creating the persistent `study_plan_tasks` table.
+- Added targeted flashcard generation (`POST /api/v1/flashcards/generate`), bookmark/known updates (`PATCH /api/v1/flashcards/{id}`), and `due_only` / `bookmarked_only` / `difficulty` / `topic` filters alongside Previous/Next/Shuffle controls in `FlashcardStudio.tsx`.
+- Built custom multi-type Quiz & Exam builder (`POST /api/v1/quizzes/generate` supporting `mcq`, `true_false`, `fill_blank`, `short_answer`, `long_answer`, `conceptual`, `numerical`), countdown auto-submit exam timer, attempt history (`GET /api/v1/quizzes/attempts`), and server-tracked `weakTopics`.
+- Added mind map regeneration (`POST /api/v1/lectures/{id}/mind-map`) + JSON export on `/mind-maps`, weak-area detection across `analytics_service.py` and `ProgressDashboard.tsx`, and persistent `/api/v1/planner` task CRUD + smart auto-scheduling on `/planner`.

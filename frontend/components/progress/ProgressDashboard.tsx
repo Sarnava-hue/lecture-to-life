@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useSyncExternalStore } from "react";
+import Link from "next/link";
 import {
   Area,
   AreaChart,
@@ -12,7 +13,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { Award, BookOpen, Clock3, Flame, Loader2 } from "lucide-react";
+import { AlertTriangle, Award, BookOpen, Clock3, Flame, Loader2 } from "lucide-react";
 import StatCard from "@/components/dashboard/StatCard";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -279,6 +280,49 @@ export default function ProgressDashboard() {
                     <Progress value={item.mastery} />
                   </div>
                 ))
+              )}
+            </CardContent>
+          </Card>
+
+          <Card className="rounded-2xl py-5 shadow-sm">
+            <CardHeader className="px-5">
+              <CardTitle className="flex items-center gap-2 text-base font-semibold">
+                <AlertTriangle size={17} className="text-amber-500" />
+                Detected Weak Areas
+              </CardTitle>
+              <CardDescription>
+                Topics flagged from quiz misses and low-ease SM-2 flashcards.
+              </CardDescription>
+            </CardHeader>
+
+            <CardContent className="space-y-3 px-5">
+              {!analytics?.weakAreas || analytics.weakAreas.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  No weak areas detected yet — great work! Attempt quizzes and review flashcards to track blind spots.
+                </p>
+              ) : (
+                <div className="grid gap-3 md:grid-cols-2">
+                  {analytics.weakAreas.map((area, idx) => (
+                    <Link
+                      key={`${area.topic}-${idx}`}
+                      href={area.href}
+                      className="flex items-start justify-between gap-3 rounded-xl border border-border bg-muted/20 p-4 transition hover:border-primary/40 hover:bg-muted/40"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge variant="secondary">{area.subject}</Badge>
+                          <Badge variant="outline">{area.masteryPercent}%</Badge>
+                        </div>
+                        <p className="truncate font-semibold text-foreground">
+                          {area.topic}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {area.reason}
+                        </p>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
               )}
             </CardContent>
           </Card>

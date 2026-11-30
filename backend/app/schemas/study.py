@@ -8,6 +8,15 @@ from app.schemas.document import LectureResponse
 FlashcardMastery = Literal["new", "learning", "mastered"]
 ReviewRating = Literal["again", "hard", "good", "easy"]
 QuizDifficulty = Literal["Easy", "Medium", "Hard"]
+QuizQuestionType = Literal[
+    "mcq",
+    "true_false",
+    "fill_blank",
+    "short_answer",
+    "long_answer",
+    "conceptual",
+    "numerical",
+]
 SummaryMode = Literal[
     "quick", "detailed", "topic", "chapter", "exam", "revision"
 ]
@@ -32,8 +41,18 @@ class FlashcardResponse(BaseModel):
     front: str
     back: str
     hint: str | None = None
+    topic: str = ""
+    difficulty: str = "Medium"
+    source_ref: str = Field(default="", alias="sourceRef")
+    is_bookmarked: bool = Field(default=False, alias="isBookmarked")
+    is_known: bool = Field(default=False, alias="isKnown")
     mastery: FlashcardMastery
     next_review_label: str = Field(alias="nextReviewLabel")
+    next_review_at: str | None = Field(default=None, alias="nextReviewAt")
+    is_due: bool = Field(default=True, alias="isDue")
+    interval_days: int = Field(default=0, alias="intervalDays")
+    repetitions: int = 0
+    ease_factor: float = Field(default=2.5, alias="easeFactor")
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -43,6 +62,30 @@ class CreateFlashcardRequest(BaseModel):
     front: str = Field(..., min_length=1, max_length=2000)
     back: str = Field(..., min_length=1, max_length=4000)
     hint: str | None = Field(default=None, max_length=1000)
+    topic: str = Field(default="", max_length=150)
+    difficulty: str = Field(default="Medium", max_length=20)
+    source_ref: str = Field(default="", max_length=255, alias="sourceRef")
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class UpdateFlashcardRequest(BaseModel):
+    front: str | None = Field(default=None, min_length=1, max_length=2000)
+    back: str | None = Field(default=None, min_length=1, max_length=4000)
+    hint: str | None = Field(default=None, max_length=1000)
+    topic: str | None = Field(default=None, max_length=150)
+    difficulty: str | None = Field(default=None, max_length=20)
+    is_bookmarked: bool | None = Field(default=None, alias="isBookmarked")
+    is_known: bool | None = Field(default=None, alias="isKnown")
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class GenerateFlashcardsRequest(BaseModel):
+    lecture_id: str = Field(alias="lectureId")
+    topic: str = Field(default="", max_length=150)
+    difficulty: str = Field(default="Medium", max_length=20)
+    count: int = Field(default=5, ge=1, le=20)
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -58,6 +101,10 @@ class ReviewFlashcardRequest(BaseModel):
 
 class QuizQuestionResponse(BaseModel):
     id: StrId
+    question_type: QuizQuestionType = Field(
+        default="mcq", alias="questionType"
+    )
+    topic: str = ""
     question: str
     options: list[str]
     correct_index: int | None = Field(default=None, alias="correctIndex")
@@ -69,15 +116,24 @@ class QuizQuestionResponse(BaseModel):
 
 class QuizCheckQuestionRequest(BaseModel):
     question_id: str = Field(alias="questionId")
-    selected_index: int = Field(..., ge=0, alias="selectedIndex")
+    selected_index: int | None = Field(
+        default=None, ge=0, alias="selectedIndex"
+    )
+    answer_text: str | None = Field(default=None, alias="answerText")
 
     model_config = ConfigDict(populate_by_name=True)
 
 
 class QuizQuestionResultSchema(BaseModel):
     question_id: StrId = Field(alias="questionId")
+    question_type: QuizQuestionType = Field(
+        default="mcq", alias="questionType"
+    )
+    topic: str = ""
     selected_index: int | None = Field(default=None, alias="selectedIndex")
+    answer_text: str | None = Field(default=None, alias="answerText")
     correct_index: int = Field(alias="correctIndex")
+    correct_answer: str | None = Field(default=None, alias="correctAnswer")
     is_correct: bool = Field(alias="isCorrect")
     explanation: str
     source_ref: str = Field(alias="sourceRef")
@@ -92,8 +148,33 @@ class QuizResponse(BaseModel):
     subject: str
     title: str
     difficulty: QuizDifficulty
+    topic: str = ""
+    time_limit_seconds: int | None = Field(
+        default=None, alias="timeLimitSeconds"
+    )
+    quiz_mode: Literal["practice", "exam"] = Field(
+        default="practice", alias="quizMode"
+    )
     estimated_minutes: int = Field(alias="estimatedMinutes")
+    attempt_count: int = Field(default=0, alias="attemptCount")
+    best_score: int | None = Field(default=None, alias="bestScore")
     questions: list[QuizQuestionResponse]
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class GenerateQuizRequest(BaseModel):
+    lecture_id: str = Field(alias="lectureId")
+    topic: str = Field(default="", max_length=150)
+    difficulty: QuizDifficulty = "Medium"
+    question_count: int = Field(default=5, ge=1, le=20, alias="questionCount")
+    question_types: list[QuizQuestionType] = Field(
+        default_factory=lambda: ["mcq"], alias="questionTypes"
+    )
+    time_limit_minutes: int | None = Field(
+        default=None, ge=1, le=180, alias="timeLimitMinutes"
+    )
+    mode: Literal["practice", "exam"] = "practice"
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -101,17 +182,40 @@ class QuizResponse(BaseModel):
 class SubmitQuizRequest(BaseModel):
     quiz_id: str | None = Field(default=None, alias="quizId")
     answers: dict[str, int] = Field(default_factory=dict)
+    text_answers: dict[str, str] = Field(
+        default_factory=dict, alias="textAnswers"
+    )
     elapsed_seconds: int = Field(default=0, ge=0, alias="elapsedSeconds")
+    mode: Literal["practice", "exam"] = "practice"
 
     model_config = ConfigDict(populate_by_name=True)
 
 
 class SubmitQuizResponse(BaseModel):
+    attempt_id: StrId | None = Field(default=None, alias="attemptId")
     quiz_id: StrId = Field(alias="quizId")
     score_percent: int = Field(alias="scorePercent")
     correct_count: int = Field(alias="correctCount")
     total_questions: int = Field(alias="totalQuestions")
+    weak_topics: list[str] = Field(default_factory=list, alias="weakTopics")
     results: list[QuizQuestionResultSchema] = Field(default_factory=list)
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class QuizAttemptHistoryItem(BaseModel):
+    id: StrId
+    quiz_id: StrId = Field(alias="quizId")
+    quiz_title: str = Field(alias="quizTitle")
+    lecture_id: StrId = Field(alias="lectureId")
+    subject: str
+    mode: str
+    score_percent: int = Field(alias="scorePercent")
+    correct_count: int = Field(alias="correctCount")
+    total_questions: int = Field(alias="totalQuestions")
+    elapsed_seconds: int = Field(alias="elapsedSeconds")
+    weak_topics: list[str] = Field(default_factory=list, alias="weakTopics")
+    created_at: str = Field(alias="createdAt")
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -177,6 +281,18 @@ class SubjectMasteryPointSchema(BaseModel):
     lectures: int
 
 
+class WeakAreaSchema(BaseModel):
+    topic: str
+    lecture_id: StrId | None = Field(default=None, alias="lectureId")
+    lecture_title: str = Field(default="", alias="lectureTitle")
+    subject: str
+    mastery_percent: int = Field(alias="masteryPercent")
+    reason: str
+    href: str
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
 class ProgressAnalyticsResponse(BaseModel):
     weekly_study: list[WeeklyStudyPointSchema] = Field(alias="weeklyStudy")
     quiz_trend: list[QuizScorePointSchema] = Field(alias="quizTrend")
@@ -189,6 +305,7 @@ class ProgressAnalyticsResponse(BaseModel):
     total_quizzes: int = Field(alias="totalQuizzes")
     average_quiz_score: int | None = Field(default=None, alias="averageQuizScore")
     streak_days: int = Field(default=0, alias="streakDays")
+    weak_areas: list[WeakAreaSchema] = Field(default_factory=list, alias="weakAreas")
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -269,5 +386,6 @@ class DashboardSummaryResponse(BaseModel):
     )
     weekly_study: list[WeeklyStudyPointSchema] = Field(alias="weeklyStudy")
     subject_mastery: list[SubjectMasteryPointSchema] = Field(alias="subjectMastery")
+    weak_areas: list[WeakAreaSchema] = Field(default_factory=list, alias="weakAreas")
 
     model_config = ConfigDict(populate_by_name=True)

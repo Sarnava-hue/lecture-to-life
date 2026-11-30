@@ -45,6 +45,7 @@ Auth endpoints enforce sliding-window rate limiting (`429 Too Many Requests`).
 | `GET` | `/api/v1/lectures/{id}/preview` | — | `200 FileResponse` | Inline authenticated preview stream (`nosniff`) |
 | `POST` | `/api/v1/lectures/{id}/reprocess` | Optional `{ targets? }` | `202 UploadLectureResponse` | Re-runs extraction, chunking & AI generation |
 | `POST` | `/api/v1/lectures/{id}/summarize` | `{ mode, explanationLevel?, regenerate? }` | `200 LectureSummaryVariant` | Multi-mode grounded summary (`quick`, `detailed`, `topic`, `chapter`, `exam`, `revision`) |
+| `POST` | `/api/v1/lectures/{id}/mind-map` | — | `200 Lecture` | Regenerates concept map nodes and edges for a ready lecture |
 | `DELETE` | `/api/v1/lectures/{id}` | — | `204 No Content` | Deletes DB record & stored file |
 
 ## Study Notes (`/api/v1/notes`)
@@ -71,8 +72,10 @@ Auth endpoints enforce sliding-window rate limiting (`429 Too Many Requests`).
 
 | Method | Path | Input | Response |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/v1/flashcards` | Optional `?lecture_id=` | `200 Flashcard[]` |
-| `POST` | `/api/v1/flashcards` | `{ lectureId, front, back, hint? }` | `201 Flashcard` |
+| `GET` | `/api/v1/flashcards` | Optional `?lecture_id=&due_only=&bookmarked_only=&difficulty=&topic=` | `200 Flashcard[]` |
+| `POST` | `/api/v1/flashcards` | `{ lectureId, front, back, hint?, topic?, difficulty?, sourceRef? }` | `201 Flashcard` |
+| `POST` | `/api/v1/flashcards/generate` | `{ lectureId, topic?, difficulty?, count? }` | `201 Flashcard[]` |
+| `PATCH` | `/api/v1/flashcards/{id}` | `{ front?, back?, hint?, topic?, difficulty?, isBookmarked?, isKnown? }` | `200 Flashcard` |
 | `POST` | `/api/v1/flashcards/{id}/review` | `{ rating: "again" \| "hard" \| "good" \| "easy", ... }` | `200 Flashcard` (SM-2 updated) |
 | `DELETE` | `/api/v1/flashcards/{id}` | — | `204 No Content` |
 
@@ -80,15 +83,22 @@ Auth endpoints enforce sliding-window rate limiting (`429 Too Many Requests`).
 
 | Method | Path | Input | Response |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/v1/quizzes` | Optional `?lecture_id=` | `200 Quiz[]` (answers redacted before attempt) |
-| `POST` | `/api/v1/quizzes/{id}/check` | `{ questionId, selectedIndex }` | `200 QuizQuestionResult` |
-| `POST` | `/api/v1/quizzes/{id}/attempt` | `{ answers: Record<string, int>, elapsedSeconds }` | `200 { quizId, scorePercent, correctCount, totalQuestions, results }` |
+| `GET` | `/api/v1/quizzes` | Optional `?lecture_id=` | `200 Quiz[]` (answers redacted before attempt; includes `attemptCount` & `bestScore`) |
+| `GET` | `/api/v1/quizzes/attempts` | Optional `?quiz_id=&limit=` | `200 QuizAttemptHistoryItem[]` |
+| `POST` | `/api/v1/quizzes/generate` | `{ lectureId, topic?, difficulty?, questionCount?, questionTypes?, timeLimitMinutes?, mode? }` | `201 Quiz` |
+| `POST` | `/api/v1/quizzes/{id}/check` | `{ questionId, selectedIndex?, answerText? }` | `200 QuizQuestionResult` |
+| `POST` | `/api/v1/quizzes/{id}/attempt` | `{ answers: Record<string, int>, textAnswers?, elapsedSeconds, mode? }` | `200 SubmitQuizResponse` (includes `attemptId`, `weakTopics`, `results`) |
 
-## AI Tutor & Progress (`/api/v1/tutor`, `/api/v1/progress`, `/api/v1/dashboard`)
+## AI Tutor, Analytics & Study Planner (`/api/v1/tutor`, `/api/v1/progress`, `/api/v1/dashboard`, `/api/v1/planner`)
 
 | Method | Path | Input | Response | Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | `POST` | `/api/v1/tutor/ask` | `{ question, lectureId?, mode?: "lecture" \| "general", responseStyle? }` | `200 { answer, citations, mode, responseStyle }` | Hybrid vector/lexical RAG in Lecture or General Knowledge mode |
 | `GET` | `/api/v1/tutor/history` | Optional `?lecture_id=` | `200 TutorHistoryMessage[]` | Persisted chat messages |
-| `GET` | `/api/v1/progress` | — | `200 ProgressAnalyticsResponse` | Weekly study, quiz trend, subject mastery, totals |
-| `GET` | `/api/v1/dashboard` | — | `200 DashboardSummaryResponse` | Personalized KPIs, continue-learning, due revisions & recommendations |
+| `GET` | `/api/v1/progress` | — | `200 ProgressAnalyticsResponse` | Weekly study, quiz trend, subject mastery, totals & `weakAreas` |
+| `GET` | `/api/v1/dashboard` | — | `200 DashboardSummaryResponse` | Personalized KPIs, continue-learning, due revisions, `weakAreas` & recommendations |
+| `GET` | `/api/v1/planner/tasks` | Optional `?status=pending\|completed\|skipped` | `200 StudyPlanTask[]` | Persistent scheduled study tasks ordered by date |
+| `POST` | `/api/v1/planner/tasks` | `{ title, subject?, lectureId?, taskType?, scheduledDate?, durationMinutes?, priority?, notes? }` | `201 StudyPlanTask` | Create a custom scheduled task |
+| `POST` | `/api/v1/planner/auto-schedule` | — | `201 StudyPlanTask[]` | Auto-schedule revision tasks from weak areas & due SM-2 queues |
+| `PATCH` | `/api/v1/planner/tasks/{id}` | `{ title?, subject?, taskType?, scheduledDate?, durationMinutes?, priority?, status?, notes? }` | `200 StudyPlanTask` | Update or complete task (logs study minutes) |
+| `DELETE` | `/api/v1/planner/tasks/{id}` | — | `204 No Content` | Delete owned task |

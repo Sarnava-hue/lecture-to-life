@@ -3,6 +3,7 @@ import type {
   FlashcardMastery,
   Lecture,
   LectureStatus,
+  QuizQuestionType,
   QuizScorePoint,
   StudyNoteAnnotation,
   StudyNoteHighlight,
@@ -11,6 +12,7 @@ import type {
   TutorCitation,
   TutorMode,
   TutorResponseStyle,
+  WeakArea,
   WeeklyStudyPoint,
 } from "@/types/study";
 
@@ -190,6 +192,26 @@ export interface CreateFlashcardRequest {
   front: string;
   back: string;
   hint?: string;
+  topic?: string;
+  difficulty?: string;
+  sourceRef?: string;
+}
+
+export interface UpdateFlashcardRequest {
+  front?: string;
+  back?: string;
+  hint?: string;
+  topic?: string;
+  difficulty?: string;
+  isBookmarked?: boolean;
+  isKnown?: boolean;
+}
+
+export interface GenerateFlashcardsRequest {
+  lectureId: string;
+  topic?: string;
+  difficulty?: string;
+  count?: number;
 }
 
 export interface ReviewFlashcardRequest {
@@ -202,30 +224,86 @@ export interface ReviewFlashcardRequest {
 export interface CheckQuizQuestionRequest {
   quizId: string;
   questionId: string;
-  selectedIndex: number;
+  selectedIndex?: number | null;
+  answerText?: string | null;
 }
 
 export interface QuizQuestionResult {
   questionId: string;
+  questionType?: QuizQuestionType;
+  topic?: string;
   selectedIndex?: number | null;
+  answerText?: string | null;
   correctIndex: number;
+  correctAnswer?: string | null;
   isCorrect: boolean;
   explanation: string;
   sourceRef: string;
 }
 
+export interface GenerateQuizRequest {
+  lectureId: string;
+  topic?: string;
+  difficulty?: "Easy" | "Medium" | "Hard";
+  questionCount?: number;
+  questionTypes?: QuizQuestionType[];
+  timeLimitMinutes?: number | null;
+  mode?: "practice" | "exam";
+}
+
 export interface SubmitQuizRequest {
   quizId: string;
   answers: Record<string, number>;
+  textAnswers?: Record<string, string>;
   elapsedSeconds: number;
+  mode?: "practice" | "exam";
 }
 
 export interface SubmitQuizResponse {
+  attemptId?: string | null;
   quizId: string;
   scorePercent: number;
   correctCount: number;
   totalQuestions: number;
+  weakTopics?: string[];
   results?: QuizQuestionResult[];
+}
+
+export interface QuizAttemptHistoryItem {
+  id: string;
+  quizId: string;
+  quizTitle: string;
+  lectureId: string;
+  subject: string;
+  mode: string;
+  scorePercent: number;
+  correctCount: number;
+  totalQuestions: number;
+  elapsedSeconds: number;
+  weakTopics: string[];
+  createdAt: string;
+}
+
+export interface CreateStudyPlanTaskRequest {
+  lectureId?: string | null;
+  title: string;
+  subject?: string;
+  taskType?: "revision" | "flashcards" | "quiz" | "reading" | "custom";
+  scheduledDate?: string;
+  durationMinutes?: number;
+  priority?: "high" | "medium" | "low";
+  notes?: string;
+}
+
+export interface UpdateStudyPlanTaskRequest {
+  title?: string;
+  subject?: string;
+  taskType?: "revision" | "flashcards" | "quiz" | "reading" | "custom";
+  scheduledDate?: string;
+  durationMinutes?: number;
+  priority?: "high" | "medium" | "low";
+  status?: "pending" | "completed" | "skipped";
+  notes?: string;
 }
 
 export interface TutorAskRequest {
@@ -281,6 +359,7 @@ export interface ProgressAnalyticsResponse {
   totalQuizzes: number;
   averageQuizScore?: number | null;
   streakDays?: number;
+  weakAreas?: WeakArea[];
 }
 
 export interface RecentTopic {
@@ -345,4 +424,5 @@ export interface DashboardSummaryResponse {
   continueLearning: ContinueLearning | null;
   weeklyStudy: WeeklyStudyPoint[];
   subjectMastery: SubjectMasteryPoint[];
+  weakAreas?: WeakArea[];
 }

@@ -22,8 +22,11 @@ import type {
   CheckQuizQuestionRequest,
   CourseItem,
   CreateFlashcardRequest,
+  CreateStudyPlanTaskRequest,
   DashboardSummaryResponse,
   FolderItem,
+  GenerateFlashcardsRequest,
+  GenerateQuizRequest,
   GenerateStudyNoteRequest,
   GenerationTarget,
   HealthResponse,
@@ -32,6 +35,7 @@ import type {
   LoginRequest,
   MessageResponse,
   ProgressAnalyticsResponse,
+  QuizAttemptHistoryItem,
   QuizQuestionResult,
   RegisterRequest,
   ReviewFlashcardRequest,
@@ -42,8 +46,10 @@ import type {
   TagItem,
   TutorAskRequest,
   TutorAskResponse,
+  UpdateFlashcardRequest,
   UpdateLectureRequest,
   UpdateStudyNoteRequest,
+  UpdateStudyPlanTaskRequest,
   UploadLectureMetadata,
   UploadLectureResponse,
   UserProfile,
@@ -57,6 +63,7 @@ import type {
   ProcessingJob,
   Quiz,
   StudyNote,
+  StudyPlanTask,
   TutorMessage,
 } from "@/types/study";
 
@@ -448,6 +455,151 @@ export async function downloadLectureFile(
   URL.revokeObjectURL(blobUrl);
 }
 
+export async function generateFlashcards(
+  payload: GenerateFlashcardsRequest
+): Promise<Flashcard[]> {
+  if (isMockModeEnabled()) {
+    const lecture =
+      lecturesData.find((item) => item.id === payload.lectureId) ??
+      lecturesData[0];
+    return [
+      {
+        id: `fc-gen-${Date.now()}`,
+        lectureId: lecture.id,
+        lectureTitle: lecture.title,
+        subject: lecture.subject,
+        front: `Key concept in ${payload.topic || lecture.title}`,
+        back: lecture.keyTakeaways[0] || lecture.summary,
+        topic: payload.topic || lecture.subject,
+        difficulty: payload.difficulty || "Medium",
+        mastery: "new",
+        nextReviewLabel: "New card",
+        isDue: true,
+      },
+    ];
+  }
+  const response = await apiClient.post<Flashcard[]>(
+    `${API_PREFIX}/flashcards/generate`,
+    payload
+  );
+  return response.data;
+}
+
+export async function updateFlashcard(
+  flashcardId: string,
+  payload: UpdateFlashcardRequest
+): Promise<Flashcard> {
+  if (isMockModeEnabled()) {
+    const base =
+      flashcardsData.find((c) => c.id === flashcardId) ?? flashcardsData[0];
+    return { ...base, ...payload };
+  }
+  const response = await apiClient.patch<Flashcard>(
+    `${API_PREFIX}/flashcards/${flashcardId}`,
+    payload
+  );
+  return response.data;
+}
+
+export async function generateQuiz(
+  payload: GenerateQuizRequest
+): Promise<Quiz> {
+  if (isMockModeEnabled()) {
+    const base = quizzesData[0];
+    return {
+      ...base,
+      id: `quiz-gen-${Date.now()}`,
+      title: payload.topic
+        ? `${base.lectureTitle} — ${payload.topic}`
+        : base.title,
+      difficulty: payload.difficulty ?? "Medium",
+      quizMode: payload.mode ?? "practice",
+      timeLimitSeconds: payload.timeLimitMinutes
+        ? payload.timeLimitMinutes * 60
+        : null,
+    };
+  }
+  const response = await apiClient.post<Quiz>(
+    `${API_PREFIX}/quizzes/generate`,
+    payload
+  );
+  return response.data;
+}
+
+export async function fetchQuizAttempts(
+  quizId?: string
+): Promise<QuizAttemptHistoryItem[]> {
+  if (isMockModeEnabled()) {
+    return [];
+  }
+  const response = await apiClient.get<QuizAttemptHistoryItem[]>(
+    `${API_PREFIX}/quizzes/attempts`,
+    { params: quizId ? { quiz_id: quizId } : undefined }
+  );
+  return response.data;
+}
+
+export async function regenerateMindMap(lectureId: string): Promise<Lecture> {
+  if (isMockModeEnabled()) {
+    return (
+      lecturesData.find((l) => l.id === lectureId) ?? lecturesData[0]
+    );
+  }
+  const response = await apiClient.post<Lecture>(
+    `${API_PREFIX}/lectures/${lectureId}/mind-map`
+  );
+  dispatchWorkspaceEvent("lectures:updated");
+  return response.data;
+}
+
+export async function fetchPlannerTasks(
+  statusFilter?: "pending" | "completed" | "skipped"
+): Promise<StudyPlanTask[]> {
+  if (isMockModeEnabled()) {
+    return [];
+  }
+  const response = await apiClient.get<StudyPlanTask[]>(
+    `${API_PREFIX}/planner/tasks`,
+    { params: statusFilter ? { status: statusFilter } : undefined }
+  );
+  return response.data;
+}
+
+export async function createPlannerTask(
+  payload: CreateStudyPlanTaskRequest
+): Promise<StudyPlanTask> {
+  const response = await apiClient.post<StudyPlanTask>(
+    `${API_PREFIX}/planner/tasks`,
+    payload
+  );
+  return response.data;
+}
+
+export async function autoScheduleStudyPlan(): Promise<StudyPlanTask[]> {
+  if (isMockModeEnabled()) {
+    return [];
+  }
+  const response = await apiClient.post<StudyPlanTask[]>(
+    `${API_PREFIX}/planner/auto-schedule`
+  );
+  return response.data;
+}
+
+export async function updatePlannerTask(
+  taskId: string,
+  payload: UpdateStudyPlanTaskRequest
+): Promise<StudyPlanTask> {
+  const response = await apiClient.patch<StudyPlanTask>(
+    `${API_PREFIX}/planner/tasks/${taskId}`,
+    payload
+  );
+  return response.data;
+}
+
+export async function deletePlannerTask(taskId: string): Promise<void> {
+  await apiClient.delete(`${API_PREFIX}/planner/tasks/${taskId}`);
+}
+
 export async function fetchLectureStatus(
   lectureId: string
 ): Promise<LectureStatusResponse> {
@@ -608,7 +760,8 @@ export async function checkQuizQuestion(
     const correctIndex = question?.correctIndex ?? 0;
     return {
       questionId: payload.questionId,
-      selectedIndex: payload.selectedIndex,
+      selectedIndex: payload.selectedIndex ?? null,
+      answerText: payload.answerText ?? null,
       correctIndex,
       isCorrect: payload.selectedIndex === correctIndex,
       explanation: question?.explanation ?? "",
@@ -621,6 +774,7 @@ export async function checkQuizQuestion(
     {
       questionId: payload.questionId,
       selectedIndex: payload.selectedIndex,
+      answerText: payload.answerText,
     }
   );
   return response.data;
@@ -1075,4 +1229,149 @@ export async function downloadStudyNoteExport(
   anchor.click();
   anchor.remove();
   URL.revokeObjectURL(blobUrl);
+}
+
+export async function generateFlashcards(
+  payload: GenerateFlashcardsRequest
+): Promise<Flashcard[]> {
+  if (isMockModeEnabled()) {
+    const lecture =
+      lecturesData.find((item) => item.id === payload.lectureId) ??
+      lecturesData[0];
+    return [
+      {
+        id: `fc-gen-${Date.now()}`,
+        lectureId: lecture.id,
+        lectureTitle: lecture.title,
+        subject: lecture.subject,
+        front: `Key concept in ${payload.topic || lecture.title}`,
+        back: lecture.keyTakeaways[0] || lecture.summary,
+        topic: payload.topic || lecture.subject,
+        difficulty: payload.difficulty || "Medium",
+        mastery: "new",
+        nextReviewLabel: "New card",
+        isDue: true,
+      },
+    ];
+  }
+  const response = await apiClient.post<Flashcard[]>(
+    `${API_PREFIX}/flashcards/generate`,
+    payload
+  );
+  return response.data;
+}
+
+export async function updateFlashcard(
+  flashcardId: string,
+  payload: UpdateFlashcardRequest
+): Promise<Flashcard> {
+  if (isMockModeEnabled()) {
+    const base =
+      flashcardsData.find((c) => c.id === flashcardId) ?? flashcardsData[0];
+    return { ...base, ...payload };
+  }
+  const response = await apiClient.patch<Flashcard>(
+    `${API_PREFIX}/flashcards/${flashcardId}`,
+    payload
+  );
+  return response.data;
+}
+
+export async function generateQuiz(
+  payload: GenerateQuizRequest
+): Promise<Quiz> {
+  if (isMockModeEnabled()) {
+    const base = quizzesData[0];
+    return {
+      ...base,
+      id: `quiz-gen-${Date.now()}`,
+      title: payload.topic
+        ? `${base.lectureTitle} — ${payload.topic}`
+        : base.title,
+      difficulty: payload.difficulty ?? "Medium",
+      quizMode: payload.mode ?? "practice",
+      timeLimitSeconds: payload.timeLimitMinutes
+        ? payload.timeLimitMinutes * 60
+        : null,
+    };
+  }
+  const response = await apiClient.post<Quiz>(
+    `${API_PREFIX}/quizzes/generate`,
+    payload
+  );
+  return response.data;
+}
+
+export async function fetchQuizAttempts(
+  quizId?: string
+): Promise<QuizAttemptHistoryItem[]> {
+  if (isMockModeEnabled()) {
+    return [];
+  }
+  const response = await apiClient.get<QuizAttemptHistoryItem[]>(
+    `${API_PREFIX}/quizzes/attempts`,
+    { params: quizId ? { quiz_id: quizId } : undefined }
+  );
+  return response.data;
+}
+
+export async function regenerateMindMap(lectureId: string): Promise<Lecture> {
+  if (isMockModeEnabled()) {
+    return (
+      lecturesData.find((l) => l.id === lectureId) ?? lecturesData[0]
+    );
+  }
+  const response = await apiClient.post<Lecture>(
+    `${API_PREFIX}/lectures/${lectureId}/mind-map`
+  );
+  dispatchWorkspaceEvent("lectures:updated");
+  return response.data;
+}
+
+export async function fetchPlannerTasks(
+  statusFilter?: "pending" | "completed" | "skipped"
+): Promise<StudyPlanTask[]> {
+  if (isMockModeEnabled()) {
+    return [];
+  }
+  const response = await apiClient.get<StudyPlanTask[]>(
+    `${API_PREFIX}/planner/tasks`,
+    { params: statusFilter ? { status: statusFilter } : undefined }
+  );
+  return response.data;
+}
+
+export async function createPlannerTask(
+  payload: CreateStudyPlanTaskRequest
+): Promise<StudyPlanTask> {
+  const response = await apiClient.post<StudyPlanTask>(
+    `${API_PREFIX}/planner/tasks`,
+    payload
+  );
+  return response.data;
+}
+
+export async function autoScheduleStudyPlan(): Promise<StudyPlanTask[]> {
+  if (isMockModeEnabled()) {
+    return [];
+  }
+  const response = await apiClient.post<StudyPlanTask[]>(
+    `${API_PREFIX}/planner/auto-schedule`
+  );
+  return response.data;
+}
+
+export async function updatePlannerTask(
+  taskId: string,
+  payload: UpdateStudyPlanTaskRequest
+): Promise<StudyPlanTask> {
+  const response = await apiClient.patch<StudyPlanTask>(
+    `${API_PREFIX}/planner/tasks/${taskId}`,
+    payload
+  );
+  return response.data;
+}
+
+export async function deletePlannerTask(taskId: string): Promise<void> {
+  await apiClient.delete(`${API_PREFIX}/planner/tasks/${taskId}`);
 }

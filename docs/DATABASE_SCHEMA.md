@@ -12,6 +12,7 @@ erDiagram
     users ||--o{ quiz_attempts : submits
     users ||--o{ tutor_messages : sends
     users ||--o{ study_activity_logs : logs
+    users ||--o{ study_plan_tasks : schedules
 
     documents ||--o{ lecture_chunks : splits_into
     documents ||--o{ flashcards : generates
@@ -20,6 +21,7 @@ erDiagram
     documents ||--o{ study_activity_logs : tracks
     documents ||--o{ processing_jobs : executes
     documents ||--o{ study_notes : builds
+    documents ||--o{ study_plan_tasks : links
 
     quizzes ||--o{ quiz_questions : contains
     quizzes ||--o{ quiz_attempts : records
@@ -40,11 +42,12 @@ erDiagram
 | `study_notes` | Structured editable AI study notebooks & exports | `id`, `user_id`, `document_id`, `title`, `summary_mode`, `explanation_level`, `summary_text`, `sections`, `definitions`, `important_concepts`, `formulas`, `examples`, `comparisons`, `advantages_disadvantages`, `key_facts`, `exam_points`, `revision_points`, `source_references`, `highlights`, `annotations`, `custom_markdown` |
 | `processing_jobs` | Background queue state, stages, retries & errors | `id`, `document_id`, `user_id`, `job_type`, `status`, `stage`, `progress`, `attempts`, `max_attempts`, `queue_backend`, `celery_task_id`, `error_message`, `details` (`JSONB`), `started_at`, `completed_at`, `created_at`, `updated_at` |
 | `lecture_chunks` | RAG chunks & embedding vectors | `id`, `document_id`, `user_id`, `chunk_index`, `segment_id`, `label`, `reference`, `text`, `embedding` (`JSONB`) |
-| `flashcards` | Active-recall cards & SM-2 state | `id`, `user_id`, `document_id`, `front`, `back`, `hint`, `mastery`, `ease_factor`, `interval_days`, `repetitions`, `next_review_at`, `next_review_label` |
-| `quizzes` | Generated practice quizzes | `id`, `user_id`, `document_id`, `title`, `difficulty`, `estimated_minutes` |
-| `quiz_questions` | Multiple-choice questions | `id`, `quiz_id`, `question_index`, `question`, `options` (`JSONB`), `correct_index`, `explanation`, `source_ref` |
-| `quiz_attempts` | Submitted answers & grades | `id`, `user_id`, `quiz_id`, `answers` (`JSONB`), `correct_count`, `total_questions`, `score_percent`, `elapsed_seconds` |
+| `flashcards` | Active-recall cards, topic/difficulty metadata, flags & SM-2 state | `id`, `user_id`, `document_id`, `front`, `back`, `hint`, `topic`, `difficulty`, `source_ref`, `is_bookmarked`, `is_known`, `mastery`, `ease_factor`, `interval_days`, `repetitions`, `next_review_at`, `next_review_label` |
+| `quizzes` | Generated practice quizzes & timed exams | `id`, `user_id`, `document_id`, `title`, `difficulty`, `topic`, `time_limit_seconds`, `quiz_mode`, `estimated_minutes` |
+| `quiz_questions` | Multi-type quiz & exam questions | `id`, `quiz_id`, `question_index`, `question_type`, `topic`, `question`, `options` (`JSONB`), `correct_index`, `correct_answer`, `explanation`, `source_ref` |
+| `quiz_attempts` | Submitted answers, grades, mode & weak topics | `id`, `user_id`, `quiz_id`, `answers` (`JSONB`), `correct_count`, `total_questions`, `score_percent`, `elapsed_seconds`, `mode`, `weak_topics` (`JSONB`), `question_results` (`JSONB`) |
 | `tutor_messages` | Persisted AI Tutor history & mode state | `id`, `user_id`, `document_id` (nullable), `role`, `mode`, `response_style`, `content`, `citations` (`JSONB`) |
+| `study_plan_tasks` | Persistent manual & auto-scheduled study tasks | `id`, `user_id`, `document_id` (nullable), `title`, `subject`, `task_type`, `scheduled_date`, `duration_minutes`, `priority`, `status`, `notes`, `completed_at`, `created_at`, `updated_at` |
 | `study_activity_logs` | Daily study telemetry | `id`, `user_id`, `document_id` (nullable), `activity_type`, `duration_seconds`, `cards_count`, `created_at` |
 
 ## Migration Chain
@@ -60,3 +63,4 @@ erDiagram
 9. `a1f4c8d2e9b0` — Add `subjects`, `courses`, `folders`, `tags`, `document_tags`, and `documents` organization/dedup columns
 10. `b2c3d4e5f6a1` — Add `processing_jobs` table and set `documents.status` server default to `"pending"`
 11. `c3d4e5f6a7b2` — Add `study_notes` table, `documents.summary_variants`, and `tutor_messages.mode` / `response_style`
+12. `d4e5f6a7b8c3` — Extend `flashcards`, `quizzes`, `quiz_questions`, `quiz_attempts` with rich Step 5 metadata and create `study_plan_tasks`
