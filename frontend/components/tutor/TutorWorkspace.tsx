@@ -21,7 +21,22 @@ import {
   fetchLectures,
   fetchTutorHistory,
 } from "@/lib/services/study-service";
-import type { Lecture, TutorMessage } from "@/types/study";
+import type {
+  Lecture,
+  TutorMessage,
+  TutorMode,
+  TutorResponseStyle,
+} from "@/types/study";
+
+const TUTOR_RESPONSE_STYLES: { value: TutorResponseStyle; label: string }[] = [
+  { value: "explanation", label: "Concept Explanation" },
+  { value: "step_by_step", label: "Step-by-Step" },
+  { value: "example", label: "With Examples" },
+  { value: "comparison", label: "Comparison" },
+  { value: "exam", label: "Exam-Oriented" },
+  { value: "formula", label: "Formulas" },
+  { value: "practice", label: "Practice Qs" },
+];
 
 const suggestedPromptsByScope: Record<string, string[]> = {
   all: [
@@ -70,6 +85,9 @@ export default function TutorWorkspace({
     return initialLectureId;
   });
   const [chatSession, setChatSession] = useState(1);
+  const [tutorMode, setTutorMode] = useState<TutorMode>("lecture");
+  const [responseStyle, setResponseStyle] =
+    useState<TutorResponseStyle>("explanation");
   const [messages, setMessages] = useState<TutorMessage[]>(initialTutorMessages);
   const [input, setInput] = useState("");
   const [isResponding, setIsResponding] = useState(false);
@@ -128,7 +146,9 @@ export default function TutorWorkspace({
   }, [mockMode, scopeId]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    if (typeof bottomRef.current?.scrollIntoView === "function") {
+      bottomRef.current.scrollIntoView({ behavior: "smooth" });
+    }
   }, [messages, isResponding]);
 
   function handleResetChat() {
@@ -155,6 +175,8 @@ export default function TutorWorkspace({
       role: "user",
       content: trimmed,
       timestamp: "Just now",
+      mode: tutorMode,
+      responseStyle,
     };
 
     setMessages((prev) => [...prev, userMsg]);
@@ -166,6 +188,8 @@ export default function TutorWorkspace({
         {
           question: trimmed,
           lectureId: scopeId === "all" ? undefined : scopeId,
+          mode: tutorMode,
+          responseStyle,
         },
         controller.signal
       );
@@ -175,6 +199,8 @@ export default function TutorWorkspace({
         role: "assistant",
         content: reply.answer,
         timestamp: "Just now",
+        mode: reply.mode ?? tutorMode,
+        responseStyle: reply.responseStyle ?? responseStyle,
         citations: reply.citations,
       };
       setMessages((prev) => [...prev, aiMsg]);
@@ -237,11 +263,63 @@ export default function TutorWorkspace({
       <div className="grid gap-6 lg:grid-cols-4">
         <Card className="h-fit rounded-2xl py-5 shadow-sm lg:col-span-1">
           <CardHeader className="px-5">
-            <CardTitle className="text-sm font-semibold">Lecture Scope</CardTitle>
+            <CardTitle className="text-sm font-semibold">Tutor Mode &amp; Scope</CardTitle>
           </CardHeader>
 
           <CardContent className="space-y-5 px-5">
-            <div className="space-y-1.5">
+            <div className="space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Grounding Mode
+              </p>
+              <div className="grid grid-cols-2 gap-1.5">
+                <Button
+                  type="button"
+                  size="xs"
+                  variant={tutorMode === "lecture" ? "default" : "outline"}
+                  onClick={() => setTutorMode("lecture")}
+                >
+                  Lecture-Based
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant={tutorMode === "general" ? "default" : "outline"}
+                  onClick={() => setTutorMode("general")}
+                >
+                  General Mode
+                </Button>
+              </div>
+              <p className="text-[11px] leading-4 text-muted-foreground">
+                {tutorMode === "lecture"
+                  ? "Strictly grounded in your uploaded lectures with explicit gaps if missing."
+                  : "Blends your cited lecture notes with broader subject context."}
+              </p>
+            </div>
+
+            <div className="space-y-1.5 border-t border-border pt-4">
+              <label
+                htmlFor="tutor-style"
+                className="text-xs font-semibold uppercase tracking-wide text-muted-foreground"
+              >
+                Answer Style
+              </label>
+              <select
+                id="tutor-style"
+                value={responseStyle}
+                onChange={(e) =>
+                  setResponseStyle(e.target.value as TutorResponseStyle)
+                }
+                className="h-8 w-full rounded-lg border border-input bg-background px-2.5 text-xs text-foreground"
+              >
+                {TUTOR_RESPONSE_STYLES.map((style) => (
+                  <option key={style.value} value={style.value}>
+                    {style.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1.5 border-t border-border pt-4">
               <Button
                 type="button"
                 variant={scopeId === "all" ? "default" : "ghost"}
@@ -326,6 +404,16 @@ export default function TutorWorkspace({
                     }`}
                   >
                     <p className="whitespace-pre-line">{message.content}</p>
+
+                    {!isUser && message.mode && (
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        <Badge variant="outline" className="text-[10px] uppercase">
+                          {message.mode === "general"
+                            ? "General + Lecture"
+                            : "Lecture Grounded"}
+                        </Badge>
+                      </div>
+                    )}
 
                     {message.citations && message.citations.length > 0 && (
                       <div className="flex flex-wrap gap-1.5 pt-1">

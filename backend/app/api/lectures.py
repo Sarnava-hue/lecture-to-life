@@ -1,4 +1,5 @@
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated
 
@@ -41,7 +42,12 @@ from app.schemas.document import (
     normalize_lecture_status,
     processing_job_to_response,
 )
+from app.schemas.notes import (
+    LectureSummaryVariantResponse,
+    SummarizeLectureRequest,
+)
 from app.services.analytics_service import get_lecture_counts
+from app.services.gemini_service import generate_lecture_summary
 from app.utils.file_utils import (
     delete_stored_file,
     resolve_safe_stored_path,
@@ -682,6 +688,73 @@ def reprocess_lecture(
         status="pending",
         job_id=str(job.id),
         message="Lecture queued for reprocessing.",
+    )
+
+
+@router.post("/{lecture_id}/summarize", response_model=LectureSummaryVariantResponse)
+def summarize_lecture(
+    lecture_id: int,
+    payload: SummarizeLectureRequest,
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Generate or retrieve a cached multi-mode grounded summary for an owned lecture."""
+    document = _get_owned_lecture_or_404(lecture_id, current_user.id, db)
+    if document.status != "ready":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Lecture processing must finish before generating a summary mode.",
+        )
+
+    level = payload.explanation_level or current_user.preferred_explanation_level
+    cache_key = f"{payload.mode}:{level}"
+    variants = dict(getattr(document, "summary_variants", None) or {})
+
+    if not payload.regenerate and cache_key in variants:
+        cached = variants[cache_key]
+        return LectureSummaryVariantResponse(
+            lectureId=str(document.id),
+            mode=payload.mode,
+            explanationLevel=level,  # type: ignore[arg-type]
+            summary=str(cached.get("summary") or ""),
+            keyTakeaways=list(cached.get("keyTakeaways") or []),
+            sections=list(cached.get("sections") or []),
+            updatedAt=str(cached.get("updatedAt") or datetime.now(timezone.utc).isoformat()),
+        )
+
+    gemini_client = getattr(request.app.state, "gemini_client", None)
+    generated = generate_lecture_summary(
+        title=document.title or document.filename,
+        subject=document.subject or "General",
+        extracted_text=document.extracted_text or document.summary or "",
+        segments=list(document.segments or []),
+        mode=payload.mode,
+        explanation_level=level,
+        client=gemini_client,
+    )
+    updated_at = datetime.now(timezone.utc).isoformat()
+    entry = {
+        **generated,
+        "updatedAt": updated_at,
+    }
+    variants[cache_key] = entry
+    variants[payload.mode] = entry
+    document.summary_variants = variants
+    if payload.mode == "detailed" and entry.get("summary"):
+        document.summary = str(entry["summary"])
+        if entry.get("keyTakeaways"):
+            document.key_takeaways = list(entry["keyTakeaways"])
+    db.commit()
+
+    return LectureSummaryVariantResponse(
+        lectureId=str(document.id),
+        mode=payload.mode,
+        explanationLevel=level,  # type: ignore[arg-type]
+        summary=str(entry["summary"]),
+        keyTakeaways=list(entry.get("keyTakeaways") or []),
+        sections=list(entry.get("sections") or []),
+        updatedAt=updated_at,
     )
 
 

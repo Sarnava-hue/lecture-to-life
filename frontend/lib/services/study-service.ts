@@ -24,6 +24,7 @@ import type {
   CreateFlashcardRequest,
   DashboardSummaryResponse,
   FolderItem,
+  GenerateStudyNoteRequest,
   GenerationTarget,
   HealthResponse,
   LectureFilterParams,
@@ -37,10 +38,12 @@ import type {
   SubjectItem,
   SubmitQuizRequest,
   SubmitQuizResponse,
+  SummarizeLectureRequest,
   TagItem,
   TutorAskRequest,
   TutorAskResponse,
   UpdateLectureRequest,
+  UpdateStudyNoteRequest,
   UploadLectureMetadata,
   UploadLectureResponse,
   UserProfile,
@@ -50,8 +53,10 @@ import type {
 import type {
   Flashcard,
   Lecture,
+  LectureSummaryVariant,
   ProcessingJob,
   Quiz,
+  StudyNote,
   TutorMessage,
 } from "@/types/study";
 
@@ -896,4 +901,178 @@ export async function fetchTags(): Promise<TagItem[]> {
 
 export async function deleteTag(tagId: string): Promise<void> {
   await apiClient.delete(`${API_PREFIX}/tags/${tagId}`);
+}
+
+export async function summarizeLecture(
+  lectureId: string,
+  payload: SummarizeLectureRequest
+): Promise<LectureSummaryVariant> {
+  if (isMockModeEnabled()) {
+    const base =
+      lecturesData.find((l) => l.id === lectureId) ?? lecturesData[0];
+    return {
+      lectureId,
+      mode: payload.mode,
+      explanationLevel: payload.explanationLevel ?? "Intermediate",
+      summary: `[${payload.mode.toUpperCase()}] ${base.summary}`,
+      keyTakeaways: base.keyTakeaways,
+      sections: base.segments.slice(0, 4).map((s) => ({
+        heading: s.label,
+        content: s.text,
+        sourceRef: s.reference,
+      })),
+      updatedAt: new Date().toISOString(),
+    };
+  }
+  const response = await apiClient.post<LectureSummaryVariant>(
+    `${API_PREFIX}/lectures/${lectureId}/summarize`,
+    payload
+  );
+  dispatchWorkspaceEvent("lectures:updated");
+  return response.data;
+}
+
+export async function fetchStudyNotes(params?: {
+  lectureId?: string;
+  q?: string;
+}): Promise<StudyNote[]> {
+  if (isMockModeEnabled()) {
+    const query = (params?.q ?? "").trim().toLowerCase();
+    const mapped: StudyNote[] = lecturesData
+      .filter((l) => !params?.lectureId || l.id === params.lectureId)
+      .map((l) => ({
+        id: `mock-note-${l.id}`,
+        lectureId: l.id,
+        lectureTitle: l.title,
+        subject: l.subject,
+        title: `${l.title} — Study Notes`,
+        summaryMode: "detailed",
+        explanationLevel: "Intermediate",
+        summaryText: l.summary,
+        sections: l.segments.map((s) => ({
+          heading: s.label,
+          subheading: s.reference,
+          explanation: s.text,
+          sourceRef: s.reference,
+        })),
+        definitions: [],
+        importantConcepts: l.keyTakeaways.slice(0, 3),
+        formulas: [],
+        examples: [],
+        comparisons: [],
+        advantagesDisadvantages: [],
+        keyFacts: l.keyTakeaways,
+        examPoints: l.keyTakeaways.slice(0, 2),
+        revisionPoints: l.segments.map((s) => `${s.reference}: ${s.label}`),
+        sourceReferences: l.segments.map((s) => s.reference),
+        highlights: [],
+        annotations: [],
+        customMarkdown: "",
+        createdAt: l.uploadedAt,
+        updatedAt: l.uploadedAt,
+      }));
+    if (!query) {
+      return mapped;
+    }
+    return mapped.filter(
+      (n) =>
+        n.title.toLowerCase().includes(query) ||
+        n.summaryText.toLowerCase().includes(query)
+    );
+  }
+  const res = await apiClient.get<StudyNote[]>(`${API_PREFIX}/notes`, {
+    params: {
+      ...(params?.lectureId ? { lecture_id: params.lectureId } : {}),
+      ...(params?.q ? { q: params.q } : {}),
+    },
+  });
+  return res.data;
+}
+
+export async function generateStudyNote(
+  payload: GenerateStudyNoteRequest
+): Promise<StudyNote> {
+  if (isMockModeEnabled()) {
+    const base =
+      lecturesData.find((l) => l.id === payload.lectureId) ?? lecturesData[0];
+    return {
+      id: `mock-note-${Date.now()}`,
+      lectureId: base.id,
+      lectureTitle: base.title,
+      subject: base.subject,
+      title: payload.title || `${base.title} — Study Notes`,
+      summaryMode: payload.summaryMode ?? "detailed",
+      explanationLevel: payload.explanationLevel ?? "Intermediate",
+      summaryText: base.summary,
+      sections: base.segments.map((s) => ({
+        heading: s.label,
+        subheading: s.reference,
+        explanation: s.text,
+        sourceRef: s.reference,
+      })),
+      definitions: [],
+      importantConcepts: base.keyTakeaways.slice(0, 3),
+      formulas: [],
+      examples: [],
+      comparisons: [],
+      advantagesDisadvantages: [],
+      keyFacts: base.keyTakeaways,
+      examPoints: base.keyTakeaways.slice(0, 2),
+      revisionPoints: base.segments.map((s) => `${s.reference}: ${s.label}`),
+      sourceReferences: base.segments.map((s) => s.reference),
+      highlights: [],
+      annotations: [],
+      customMarkdown: "",
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+  }
+  const res = await apiClient.post<StudyNote>(
+    `${API_PREFIX}/notes/generate`,
+    payload
+  );
+  return res.data;
+}
+
+export async function updateStudyNote(
+  noteId: string,
+  payload: UpdateStudyNoteRequest
+): Promise<StudyNote> {
+  const res = await apiClient.patch<StudyNote>(
+    `${API_PREFIX}/notes/${noteId}`,
+    payload
+  );
+  return res.data;
+}
+
+export async function deleteStudyNote(noteId: string): Promise<void> {
+  if (isMockModeEnabled()) {
+    return;
+  }
+  await apiClient.delete(`${API_PREFIX}/notes/${noteId}`);
+}
+
+export async function downloadStudyNoteExport(
+  noteId: string,
+  format: "pdf" | "docx",
+  filenameBase: string
+): Promise<void> {
+  if (isMockModeEnabled()) {
+    return;
+  }
+  const response = await apiClient.get<Blob>(
+    `${API_PREFIX}/notes/${noteId}/export`,
+    {
+      params: { format },
+      responseType: "blob",
+    }
+  );
+  const blobUrl = URL.createObjectURL(response.data);
+  const anchor = document.createElement("a");
+  anchor.href = blobUrl;
+  anchor.download = `${filenameBase || "study-notes"}.${format}`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(blobUrl);
 }

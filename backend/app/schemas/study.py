@@ -8,6 +8,20 @@ from app.schemas.document import LectureResponse
 FlashcardMastery = Literal["new", "learning", "mastered"]
 ReviewRating = Literal["again", "hard", "good", "easy"]
 QuizDifficulty = Literal["Easy", "Medium", "Hard"]
+SummaryMode = Literal[
+    "quick", "detailed", "topic", "chapter", "exam", "revision"
+]
+ExplanationLevel = Literal["Beginner", "Intermediate", "Advanced", "University"]
+TutorMode = Literal["lecture", "general"]
+TutorResponseStyle = Literal[
+    "explanation",
+    "step_by_step",
+    "example",
+    "comparison",
+    "exam",
+    "formula",
+    "practice",
+]
 
 
 class FlashcardResponse(BaseModel):
@@ -113,6 +127,10 @@ class TutorCitationSchema(BaseModel):
 class TutorAskRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=2000)
     lecture_id: str | None = Field(default=None, alias="lectureId")
+    mode: TutorMode = "lecture"
+    response_style: TutorResponseStyle = Field(
+        default="explanation", alias="responseStyle"
+    )
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -120,6 +138,12 @@ class TutorAskRequest(BaseModel):
 class TutorAskResponse(BaseModel):
     answer: str
     citations: list[TutorCitationSchema]
+    mode: TutorMode = "lecture"
+    response_style: TutorResponseStyle = Field(
+        default="explanation", alias="responseStyle"
+    )
+
+    model_config = ConfigDict(populate_by_name=True)
 
 
 class TutorHistoryMessageResponse(BaseModel):
@@ -127,7 +151,13 @@ class TutorHistoryMessageResponse(BaseModel):
     role: Literal["user", "assistant"]
     content: str
     timestamp: str
+    mode: TutorMode = "lecture"
+    response_style: TutorResponseStyle = Field(
+        default="explanation", alias="responseStyle"
+    )
     citations: list[TutorCitationSchema] = Field(default_factory=list)
+
+    model_config = ConfigDict(populate_by_name=True)
 
 
 class WeeklyStudyPointSchema(BaseModel):

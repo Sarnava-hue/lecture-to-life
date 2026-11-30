@@ -1,5 +1,129 @@
 export type LectureStatus = "pending" | "ready" | "processing" | "failed";
 
+export type SummaryMode =
+  | "quick"
+  | "detailed"
+  | "topic"
+  | "chapter"
+  | "exam"
+  | "revision";
+
+export type ExplanationLevel =
+  | "Beginner"
+  | "Intermediate"
+  | "Advanced"
+  | "University";
+
+export type TutorMode = "lecture" | "general";
+
+export type TutorResponseStyle =
+  | "explanation"
+  | "step_by_step"
+  | "example"
+  | "comparison"
+  | "exam"
+  | "formula"
+  | "practice";
+
+export interface SummarySection {
+  heading: string;
+  content: string;
+  sourceRef?: string;
+}
+
+export interface LectureSummaryVariant {
+  lectureId?: string;
+  mode: SummaryMode;
+  explanationLevel: ExplanationLevel;
+  summary: string;
+  keyTakeaways: string[];
+  sections: SummarySection[];
+  updatedAt: string;
+}
+
+export interface StudyNoteSection {
+  heading: string;
+  subheading?: string;
+  explanation: string;
+  sourceRef?: string;
+}
+
+export interface StudyNoteDefinition {
+  term: string;
+  definition: string;
+  sourceRef?: string;
+}
+
+export interface StudyNoteFormula {
+  name: string;
+  expression: string;
+  explanation?: string;
+  sourceRef?: string;
+}
+
+export interface StudyNoteExample {
+  title: string;
+  content: string;
+  sourceRef?: string;
+}
+
+export interface StudyNoteComparison {
+  title: string;
+  leftLabel: string;
+  leftPoints: string[];
+  rightLabel: string;
+  rightPoints: string[];
+  summary?: string;
+}
+
+export interface StudyNoteProsCons {
+  topic: string;
+  advantages: string[];
+  disadvantages: string[];
+}
+
+export interface StudyNoteHighlight {
+  id: string;
+  text: string;
+  color: string;
+  section?: string;
+  note?: string;
+}
+
+export interface StudyNoteAnnotation {
+  id: string;
+  target?: string;
+  content: string;
+  createdAt?: string;
+}
+
+export interface StudyNote {
+  id: string;
+  lectureId: string;
+  lectureTitle: string;
+  subject: string;
+  title: string;
+  summaryMode: SummaryMode;
+  explanationLevel: ExplanationLevel;
+  summaryText: string;
+  sections: StudyNoteSection[];
+  definitions: StudyNoteDefinition[];
+  importantConcepts: string[];
+  formulas: StudyNoteFormula[];
+  examples: StudyNoteExample[];
+  comparisons: StudyNoteComparison[];
+  advantagesDisadvantages: StudyNoteProsCons[];
+  keyFacts: string[];
+  examPoints: string[];
+  revisionPoints: string[];
+  sourceReferences: string[];
+  highlights: StudyNoteHighlight[];
+  annotations: StudyNoteAnnotation[];
+  customMarkdown: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ProcessingJob {
   id: string;
   lectureId: string;
@@ -75,6 +199,7 @@ export interface Lecture {
   sourceType: LectureSourceType;
   uploadedAt: string;
   summary: string;
+  summaryVariants?: Record<string, LectureSummaryVariant>;
   keyTakeaways: string[];
   segments: LectureSegment[];
   conceptNodes: ConceptNodeData[];
@@ -135,6 +260,8 @@ export interface TutorMessage {
   role: "user" | "assistant";
   content: string;
   timestamp: string;
+  mode?: TutorMode;
+  responseStyle?: TutorResponseStyle;
   citations?: TutorCitation[];
 }
 

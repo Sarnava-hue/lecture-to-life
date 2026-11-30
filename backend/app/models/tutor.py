@@ -27,6 +27,18 @@ class TutorMessage(Base):
         index=True,
     )
     role: Mapped[str] = mapped_column(String(20), nullable=False)
+    mode: Mapped[str] = mapped_column(
+        String(24),
+        default="lecture",
+        server_default="lecture",
+        nullable=False,
+    )
+    response_style: Mapped[str] = mapped_column(
+        String(32),
+        default="explanation",
+        server_default="explanation",
+        nullable=False,
+    )
     content: Mapped[str] = mapped_column(Text, nullable=False)
     citations: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONVariant,

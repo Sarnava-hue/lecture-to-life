@@ -139,6 +139,12 @@ class Document(Base):
         nullable=False,
     )
 
+    summary_variants: Mapped[dict[str, Any]] = mapped_column(
+        JSONVariant,
+        default=dict,
+        nullable=False,
+    )
+
     key_takeaways: Mapped[list[str]] = mapped_column(
         JSONVariant,
         default=list,
@@ -219,4 +225,10 @@ class Document(Base):
         back_populates="document",
         cascade="all, delete-orphan",
         order_by="ProcessingJob.id.desc()",
+    )
+    study_notes = relationship(
+        "StudyNote",
+        back_populates="document",
+        cascade="all, delete-orphan",
+        order_by="StudyNote.updated_at.desc(), StudyNote.id.desc()",
     )

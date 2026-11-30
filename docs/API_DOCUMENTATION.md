@@ -44,7 +44,19 @@ Auth endpoints enforce sliding-window rate limiting (`429 Too Many Requests`).
 | `GET` | `/api/v1/lectures/{id}/download` | — | `200 FileResponse` | Downloads original uploaded file |
 | `GET` | `/api/v1/lectures/{id}/preview` | — | `200 FileResponse` | Inline authenticated preview stream (`nosniff`) |
 | `POST` | `/api/v1/lectures/{id}/reprocess` | Optional `{ targets? }` | `202 UploadLectureResponse` | Re-runs extraction, chunking & AI generation |
+| `POST` | `/api/v1/lectures/{id}/summarize` | `{ mode, explanationLevel?, regenerate? }` | `200 LectureSummaryVariant` | Multi-mode grounded summary (`quick`, `detailed`, `topic`, `chapter`, `exam`, `revision`) |
 | `DELETE` | `/api/v1/lectures/{id}` | — | `204 No Content` | Deletes DB record & stored file |
+
+## Study Notes (`/api/v1/notes`)
+
+| Method | Path | Input | Response | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| `GET` | `/api/v1/notes` | `?lecture_id=&q=` | `200 StudyNote[]` | Search & list structured user notebooks |
+| `POST` | `/api/v1/notes/generate` | `{ lectureId, summaryMode?, explanationLevel?, title? }` | `201 StudyNote` | Generates structured definitions, formulas, examples, comparisons & exam points |
+| `GET` | `/api/v1/notes/{id}` | — | `200 StudyNote` | Fetch owned notebook |
+| `PATCH` | `/api/v1/notes/{id}` | `{ title?, summaryText?, highlights?, annotations?, customMarkdown?, ... }` | `200 StudyNote` | Edit structured notes, highlights & annotations |
+| `DELETE` | `/api/v1/notes/{id}` | — | `204 No Content` | Delete owned notebook |
+| `GET` | `/api/v1/notes/{id}/export` | `?format=pdf\|docx` | `200 Binary File` | Exports formatted PDF (`PyMuPDF`) or DOCX (`python-docx`) |
 
 ## Organization (`/api/v1/subjects`, `/api/v1/courses`, `/api/v1/folders`, `/api/v1/tags`)
 
@@ -76,7 +88,7 @@ Auth endpoints enforce sliding-window rate limiting (`429 Too Many Requests`).
 
 | Method | Path | Input | Response | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/tutor/ask` | `{ question, lectureId? }` | `200 { answer, citations: [{ lectureId, lectureTitle, reference }] }` | Grounded RAG response |
+| `POST` | `/api/v1/tutor/ask` | `{ question, lectureId?, mode?: "lecture" \| "general", responseStyle? }` | `200 { answer, citations, mode, responseStyle }` | Hybrid vector/lexical RAG in Lecture or General Knowledge mode |
 | `GET` | `/api/v1/tutor/history` | Optional `?lecture_id=` | `200 TutorHistoryMessage[]` | Persisted chat messages |
 | `GET` | `/api/v1/progress` | — | `200 ProgressAnalyticsResponse` | Weekly study, quiz trend, subject mastery, totals |
 | `GET` | `/api/v1/dashboard` | — | `200 DashboardSummaryResponse` | Personalized KPIs, continue-learning, due revisions & recommendations |

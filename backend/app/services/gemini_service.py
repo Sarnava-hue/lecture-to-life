@@ -69,6 +69,77 @@ class GeneratedTranscript(BaseModel):
     segments: list[GeneratedTranscriptSegment]
 
 
+class GeneratedSummarySection(BaseModel):
+    heading: str
+    content: str
+    source_ref: str = ""
+
+
+class GeneratedMultiSummary(BaseModel):
+    summary: str
+    key_takeaways: list[str] = Field(default_factory=list)
+    sections: list[GeneratedSummarySection] = Field(default_factory=list)
+
+
+class GeneratedNoteSection(BaseModel):
+    heading: str
+    subheading: str = ""
+    explanation: str
+    source_ref: str = ""
+
+
+class GeneratedNoteDefinition(BaseModel):
+    term: str
+    definition: str
+    source_ref: str = ""
+
+
+class GeneratedNoteFormula(BaseModel):
+    name: str
+    expression: str
+    explanation: str = ""
+    source_ref: str = ""
+
+
+class GeneratedNoteExample(BaseModel):
+    title: str
+    content: str
+    source_ref: str = ""
+
+
+class GeneratedNoteComparison(BaseModel):
+    title: str
+    left_label: str
+    left_points: list[str] = Field(default_factory=list)
+    right_label: str
+    right_points: list[str] = Field(default_factory=list)
+    summary: str = ""
+
+
+class GeneratedNoteProsCons(BaseModel):
+    topic: str
+    advantages: list[str] = Field(default_factory=list)
+    disadvantages: list[str] = Field(default_factory=list)
+
+
+class GeneratedStructuredStudyNote(BaseModel):
+    title: str
+    summary_text: str
+    sections: list[GeneratedNoteSection] = Field(default_factory=list)
+    definitions: list[GeneratedNoteDefinition] = Field(default_factory=list)
+    important_concepts: list[str] = Field(default_factory=list)
+    formulas: list[GeneratedNoteFormula] = Field(default_factory=list)
+    examples: list[GeneratedNoteExample] = Field(default_factory=list)
+    comparisons: list[GeneratedNoteComparison] = Field(default_factory=list)
+    advantages_disadvantages: list[GeneratedNoteProsCons] = Field(
+        default_factory=list
+    )
+    key_facts: list[str] = Field(default_factory=list)
+    exam_points: list[str] = Field(default_factory=list)
+    revision_points: list[str] = Field(default_factory=list)
+    source_references: list[str] = Field(default_factory=list)
+
+
 def _get_client(client: genai.Client | None = None) -> genai.Client | None:
     if client is not None:
         return client
@@ -432,28 +503,58 @@ def answer_grounded_question(
     question: str,
     context_chunks: list[dict[str, Any]],
     explanation_level: str = "Intermediate",
+    mode: Literal["lecture", "general"] = "lecture",
+    response_style: str = "explanation",
     client: genai.Client | None = None,
 ) -> str:
-    """Synthesize a source-grounded tutor answer from retrieved lecture chunks."""
-    if not context_chunks:
+    """Synthesize a tutor answer in lecture-grounded or general-knowledge mode."""
+    if mode == "lecture" and not context_chunks:
         return (
-            "I could not find relevant material in your uploaded lectures for that question. "
-            "Try uploading or selecting a lecture covering this topic."
+            "Your uploaded lecture materials do not appear to cover that question directly. "
+            "Try selecting 'All Lectures', uploading a lecture covering this topic, or switching to General Knowledge mode."
         )
 
+    style_guidance_map = {
+        "explanation": "Give a clear, intuitive conceptual explanation.",
+        "step_by_step": "Break down the reasoning step-by-step in numbered stages.",
+        "example": "Illustrate with concrete worked examples.",
+        "comparison": "Contrast related ideas with clear similarities and differences.",
+        "exam": "Structure the response for an exam answer with key definitions, core points, and pitfalls.",
+        "formula": "Highlight any governing equations, variable meanings, and how to apply them.",
+        "practice": "Explain briefly and finish with 2-3 targeted self-check practice questions.",
+    }
+    style_instruction = style_guidance_map.get(
+        response_style, style_guidance_map["explanation"]
+    )
+
     active_client = _get_client(client)
+    context_block = "\n\n".join(
+        f"[Source {i}: {c['lectureTitle']} | {c['reference']}]\n{c['text']}"
+        for i, c in enumerate(context_chunks, start=1)
+    )
+
     if active_client is not None:
-        context_block = "\n\n".join(
-            f"[Source {i}: {c['lectureTitle']} | {c['reference']}]\n{c['text']}"
-            for i, c in enumerate(context_chunks, start=1)
-        )
-        prompt = (
-            "You are Lecture-to-Life's AI Study Tutor. Answer the student's question using ONLY "
-            f"the lecture excerpts below, matched to '{explanation_level}' explanation depth. "
-            "Cite references inline (e.g., Page 2 or Section 1). "
-            "If the excerpts do not contain the answer, state that clearly.\n\n"
-            f"EXCERPTS:\n{context_block}\n\nQUESTION: {question}"
-        )
+        if mode == "general":
+            prompt = (
+                "You are Lecture-to-Life's AI Study Tutor operating in GENERAL KNOWLEDGE mode.\n"
+                f"Match explanation depth to '{explanation_level}' level.\n"
+                f"{style_instruction}\n"
+                "Clearly distinguish content grounded in the student's uploaded lecture excerpts "
+                "(under '[From Your Lectures]' with inline citations like Page 2 or Section 1) from "
+                "broader background explanations (under '[General Knowledge Context]').\n\n"
+                f"UPLOADED LECTURE EXCERPTS:\n{context_block or '(None matched directly in uploaded files.)'}\n\n"
+                f"QUESTION: {question}"
+            )
+        else:
+            prompt = (
+                "You are Lecture-to-Life's AI Study Tutor operating strictly in LECTURE-BASED mode.\n"
+                "Answer ONLY from the uploaded lecture excerpts below without inventing outside claims. "
+                f"Match explanation depth to '{explanation_level}' level.\n"
+                f"{style_instruction}\n"
+                "Cite references inline (e.g., Page 2 or Section 1). "
+                "If the excerpts do not contain enough evidence to answer fully, state clearly what is missing.\n\n"
+                f"EXCERPTS:\n{context_block}\n\nQUESTION: {question}"
+            )
         try:
             response = _generate_with_model_fallback(
                 active_client,
@@ -466,6 +567,22 @@ def answer_grounded_question(
         except Exception as exc:
             logger.warning("Gemini tutor generation failed; using extractive reply: %s", exc)
 
+    if mode == "general":
+        lecture_section = (
+            "[From Your Lectures]\n"
+            + "\n".join(
+                f"- ({c['lectureTitle']} — {c['reference']}): {c['text'][:220].strip()}"
+                for c in context_chunks[:3]
+            )
+            if context_chunks
+            else "[From Your Lectures]\n- No direct excerpt matched in your uploaded lectures."
+        )
+        return (
+            f"[General Knowledge Context · {explanation_level} · {response_style}]\n"
+            f"Addressing \"{question}\": configure GEMINI_API_KEY for full open-domain synthesis beyond your files.\n\n"
+            f"{lecture_section}"
+        )
+
     top = context_chunks[0]
     supporting = "\n".join(
         f"- ({c['lectureTitle']} — {c['reference']}): {c['text'][:240].strip()}"
@@ -475,4 +592,372 @@ def answer_grounded_question(
         f"Based on \"{top['lectureTitle']}\" ({top['reference']}):\n\n"
         f"{top['text'][:500].strip()}\n\n"
         f"Supporting excerpts:\n{supporting}"
+    )
+
+
+_SUMMARY_MODE_PROMPTS = {
+    "quick": "Write a tight 2-4 sentence executive overview and 3 punchy bullet takeaways.",
+    "detailed": "Write a comprehensive multi-paragraph synthesis covering every key mechanism, term, and supporting section.",
+    "topic": "Organize the summary by core themes/topics, explaining each concept clearly with source citations.",
+    "chapter": "Walk through the material sequentially chapter-by-chapter or page-by-page preserving structure.",
+    "exam": "Focus on high-yield exam concepts, formal definitions, testable distinctions, and common mistakes to avoid.",
+    "revision": "Create a concise high-density cheat-sheet summary optimized for fast last-minute revision.",
+}
+
+
+def generate_lecture_summary(
+    *,
+    title: str,
+    subject: str,
+    extracted_text: str,
+    segments: list[dict[str, Any]],
+    mode: str = "detailed",
+    explanation_level: str = "Intermediate",
+    client: genai.Client | None = None,
+) -> dict[str, Any]:
+    """Generate a source-grounded summary tailored to summary mode & difficulty level."""
+    resolved_mode = mode if mode in _SUMMARY_MODE_PROMPTS else "detailed"
+    active_client = _get_client(client)
+
+    context = "\n\n".join(
+        f"[{seg.get('reference', '')} | {seg.get('label', '')}]\n{seg.get('text', '')}"
+        for seg in segments[:40]
+    )[:30_000]
+    if not context:
+        context = extracted_text[:30_000]
+
+    if active_client is not None and context.strip():
+        prompt = (
+            f"You are an expert academic tutor creating a '{resolved_mode}' summary for '{title}' "
+            f"(subject: '{subject}') tailored for a '{explanation_level}' student.\n"
+            f"Mode guidance: {_SUMMARY_MODE_PROMPTS[resolved_mode]}\n"
+            "Stay strictly grounded in the lecture content below. Do NOT invent unsupported facts. "
+            "Attach accurate source_ref values matching the lecture references.\n\n"
+            f"LECTURE CONTENT:\n{context}"
+        )
+        try:
+            response = _generate_with_model_fallback(
+                active_client,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=GeneratedMultiSummary,
+                    temperature=0.25,
+                ),
+            )
+            parsed = getattr(response, "parsed", None)
+            if parsed is None and getattr(response, "text", None):
+                parsed = GeneratedMultiSummary.model_validate_json(response.text)
+            if parsed is not None:
+                return {
+                    "mode": resolved_mode,
+                    "explanationLevel": explanation_level,
+                    "summary": parsed.summary.strip(),
+                    "keyTakeaways": [t.strip() for t in parsed.key_takeaways if t.strip()],
+                    "sections": [
+                        {
+                            "heading": s.heading,
+                            "content": s.content,
+                            "sourceRef": s.source_ref,
+                        }
+                        for s in parsed.sections
+                    ],
+                }
+        except Exception as exc:
+            logger.warning("Gemini multi-mode summary failed; using deterministic fallback: %s", exc)
+
+    sentences = [
+        s.strip()
+        for s in re.split(r"(?<=[.!?])\s+", extracted_text.strip())
+        if len(s.strip()) > 15
+    ]
+    if resolved_mode == "quick":
+        summary = " ".join(sentences[:2]) or extracted_text[:280].strip()
+        takeaways = sentences[:3]
+    elif resolved_mode == "exam":
+        summary = (
+            f"Exam Focus ({explanation_level}) — {title}: "
+            + (" ".join(sentences[:4]) or extracted_text[:450].strip())
+        )
+        takeaways = [f"Testable point: {s}" for s in sentences[:5]]
+    elif resolved_mode == "revision":
+        summary = (
+            f"Quick Revision ({title}): "
+            + " · ".join(s.rstrip(".") for s in sentences[:4])
+        )
+        takeaways = sentences[:5]
+    else:
+        summary = " ".join(sentences[:5]) or extracted_text[:600].strip()
+        takeaways = sentences[:5]
+
+    if not summary:
+        summary = f"{title} ({subject}) is uploaded and ready for study."
+
+    sections = [
+        {
+            "heading": str(seg.get("label") or f"Section {idx}"),
+            "content": str(seg.get("text") or "")[:360].strip(),
+            "sourceRef": str(seg.get("reference") or ""),
+        }
+        for idx, seg in enumerate(segments[:10], start=1)
+        if str(seg.get("text") or "").strip()
+    ]
+    return {
+        "mode": resolved_mode,
+        "explanationLevel": explanation_level,
+        "summary": summary,
+        "keyTakeaways": takeaways,
+        "sections": sections,
+    }
+
+
+def build_deterministic_study_note(
+    *,
+    title: str,
+    subject: str,
+    summary_text: str,
+    key_takeaways: list[str],
+    segments: list[dict[str, Any]],
+    summary_mode: str = "detailed",
+    explanation_level: str = "Intermediate",
+) -> dict[str, Any]:
+    """Deterministically structure lecture extracts into rich StudyNote sections without LLM."""
+    sections: list[dict[str, Any]] = []
+    definitions: list[dict[str, Any]] = []
+    formulas: list[dict[str, Any]] = []
+    examples: list[dict[str, Any]] = []
+    comparisons: list[dict[str, Any]] = []
+    pros_cons: list[dict[str, Any]] = []
+    important_concepts: list[str] = []
+    exam_points: list[str] = []
+    revision_points: list[str] = []
+    source_references: list[str] = []
+
+    seen_refs: set[str] = set()
+    for seg in segments[:25]:
+        label = str(seg.get("label") or "Section").strip()
+        ref = str(seg.get("reference") or "").strip()
+        text = str(seg.get("text") or "").strip()
+        if not text:
+            continue
+        if ref and ref not in seen_refs:
+            seen_refs.add(ref)
+            source_references.append(ref)
+
+        sections.append(
+            {
+                "heading": label,
+                "subheading": ref or subject,
+                "explanation": text[:1200],
+                "sourceRef": ref,
+            }
+        )
+        if label and label not in important_concepts and not label.startswith(("Page ", "Section ")):
+            important_concepts.append(label)
+
+        for sentence in re.split(r"(?<=[.!?])\s+", text):
+            cleaned = sentence.strip()
+            if not cleaned:
+                continue
+            def_match = re.match(
+                r"^([A-Z][A-Za-z0-9\s\-/]{2,40})\s+(?:is defined as|refers to|means|is)\s+(.+)$",
+                cleaned,
+            )
+            if def_match and len(definitions) < 8:
+                definitions.append(
+                    {
+                        "term": def_match.group(1).strip(),
+                        "definition": def_match.group(2).strip(),
+                        "sourceRef": ref,
+                    }
+                )
+            if ("=" in cleaned or "O(" in cleaned or "->" in cleaned) and len(cleaned) <= 140 and len(formulas) < 6:
+                formulas.append(
+                    {
+                        "name": label,
+                        "expression": cleaned,
+                        "explanation": f"Referenced in {ref or label}.",
+                        "sourceRef": ref,
+                    }
+                )
+            if any(k in cleaned.lower() for k in ("for example", "e.g.", "such as", "suppose")) and len(examples) < 5:
+                examples.append(
+                    {
+                        "title": f"Example ({label})",
+                        "content": cleaned,
+                        "sourceRef": ref,
+                    }
+                )
+            if any(k in cleaned.lower() for k in ("advantage", "disadvantage", "benefit", "drawback", "tradeoff")) and len(pros_cons) < 3:
+                pros_cons.append(
+                    {
+                        "topic": label,
+                        "advantages": [cleaned] if "advantage" in cleaned.lower() or "benefit" in cleaned.lower() else [],
+                        "disadvantages": [cleaned] if "disadvantage" in cleaned.lower() or "drawback" in cleaned.lower() or "tradeoff" in cleaned.lower() else [],
+                    }
+                )
+            if " vs " in cleaned.lower() or "versus" in cleaned.lower() or "compared to" in cleaned.lower():
+                if len(comparisons) < 3:
+                    comparisons.append(
+                        {
+                            "title": f"Comparison — {label}",
+                            "leftLabel": label,
+                            "leftPoints": [cleaned],
+                            "rightLabel": "Alternative",
+                            "rightPoints": [f"See {ref or label} for full contrast."],
+                            "summary": cleaned,
+                        }
+                    )
+
+    key_facts = [t.strip() for t in key_takeaways if t and t.strip()][:8]
+    if not key_facts:
+        key_facts = [s["explanation"][:180] for s in sections[:4]]
+
+    for d in definitions[:4]:
+        exam_points.append(f"Define and apply {d['term']}: {d['definition'][:120]}")
+    for fact in key_facts[:4]:
+        if len(exam_points) < 6:
+            exam_points.append(fact)
+
+    revision_points = [f"[{s['sourceRef'] or s['heading']}] {s['heading']}" for s in sections[:6]]
+
+    return {
+        "title": f"{title} — Study Notes",
+        "summary_mode": summary_mode,
+        "explanation_level": explanation_level,
+        "summary_text": summary_text or (sections[0]["explanation"][:400] if sections else ""),
+        "sections": sections,
+        "definitions": definitions,
+        "important_concepts": important_concepts[:10],
+        "formulas": formulas,
+        "examples": examples,
+        "comparisons": comparisons,
+        "advantages_disadvantages": pros_cons,
+        "key_facts": key_facts,
+        "exam_points": exam_points,
+        "revision_points": revision_points,
+        "source_references": source_references[:20],
+    }
+
+
+def generate_structured_study_note(
+    *,
+    title: str,
+    subject: str,
+    extracted_text: str,
+    summary_text: str,
+    key_takeaways: list[str],
+    segments: list[dict[str, Any]],
+    summary_mode: str = "detailed",
+    explanation_level: str = "Intermediate",
+    client: genai.Client | None = None,
+) -> dict[str, Any]:
+    """Generate comprehensive structured study notes using Gemini or deterministic fallback."""
+    active_client = _get_client(client)
+    context = "\n\n".join(
+        f"[{seg.get('reference', '')} | {seg.get('label', '')}]\n{seg.get('text', '')}"
+        for seg in segments[:40]
+    )[:30_000]
+    if not context:
+        context = extracted_text[:30_000]
+
+    if active_client is not None and context.strip():
+        prompt = (
+            f"You are an expert educator creating structured, publication-grade study notes for '{title}' "
+            f"(subject: '{subject}') in '{summary_mode}' mode for a '{explanation_level}' learner.\n"
+            "Extract ONLY facts grounded in the source lecture below. Populate: summary_text, structured "
+            "sections (heading, subheading, explanation, source_ref), definitions, important_concepts, formulas "
+            "(if any exist in the lecture, else empty), examples, comparisons, advantages_disadvantages, key_facts, "
+            "exam_points, revision_points, and source_references.\n\n"
+            f"LECTURE CONTENT:\n{context}"
+        )
+        try:
+            response = _generate_with_model_fallback(
+                active_client,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    response_schema=GeneratedStructuredStudyNote,
+                    temperature=0.25,
+                ),
+            )
+            parsed = getattr(response, "parsed", None)
+            if parsed is None and getattr(response, "text", None):
+                parsed = GeneratedStructuredStudyNote.model_validate_json(response.text)
+            if parsed is not None:
+                return {
+                    "title": parsed.title or f"{title} — Study Notes",
+                    "summary_mode": summary_mode,
+                    "explanation_level": explanation_level,
+                    "summary_text": parsed.summary_text,
+                    "sections": [
+                        {
+                            "heading": s.heading,
+                            "subheading": s.subheading,
+                            "explanation": s.explanation,
+                            "sourceRef": s.source_ref,
+                        }
+                        for s in parsed.sections
+                    ],
+                    "definitions": [
+                        {
+                            "term": d.term,
+                            "definition": d.definition,
+                            "sourceRef": d.source_ref,
+                        }
+                        for d in parsed.definitions
+                    ],
+                    "important_concepts": list(parsed.important_concepts),
+                    "formulas": [
+                        {
+                            "name": f.name,
+                            "expression": f.expression,
+                            "explanation": f.explanation,
+                            "sourceRef": f.source_ref,
+                        }
+                        for f in parsed.formulas
+                    ],
+                    "examples": [
+                        {
+                            "title": e.title,
+                            "content": e.content,
+                            "sourceRef": e.source_ref,
+                        }
+                        for e in parsed.examples
+                    ],
+                    "comparisons": [
+                        {
+                            "title": c.title,
+                            "leftLabel": c.left_label,
+                            "leftPoints": list(c.left_points),
+                            "rightLabel": c.right_label,
+                            "rightPoints": list(c.right_points),
+                            "summary": c.summary,
+                        }
+                        for c in parsed.comparisons
+                    ],
+                    "advantages_disadvantages": [
+                        {
+                            "topic": pc.topic,
+                            "advantages": list(pc.advantages),
+                            "disadvantages": list(pc.disadvantages),
+                        }
+                        for pc in parsed.advantages_disadvantages
+                    ],
+                    "key_facts": list(parsed.key_facts),
+                    "exam_points": list(parsed.exam_points),
+                    "revision_points": list(parsed.revision_points),
+                    "source_references": list(parsed.source_references),
+                }
+        except Exception as exc:
+            logger.warning("Gemini structured note generation failed; using deterministic builder: %s", exc)
+
+    return build_deterministic_study_note(
+        title=title,
+        subject=subject,
+        summary_text=summary_text,
+        key_takeaways=key_takeaways,
+        segments=segments,
+        summary_mode=summary_mode,
+        explanation_level=explanation_level,
     )

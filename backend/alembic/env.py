@@ -17,6 +17,7 @@ from app.models import (  # noqa: F401
     QuizAttempt,
     QuizQuestion,
     StudyActivityLog,
+    StudyNote,
     Subject,
     Tag,
     TutorMessage,

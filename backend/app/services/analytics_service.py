@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.models.document import Document
 from app.models.flashcard import Flashcard
 from app.models.quiz import Quiz, QuizAttempt
+from app.models.study_note import StudyNote
 from app.models.tutor import StudyActivityLog
 from app.models.user import User
 from app.schemas.document import document_to_lecture_response, format_uploaded_at
@@ -372,11 +373,18 @@ def compute_user_analytics(db: Session, user: User) -> dict:
 
     total_lectures = len(documents)
     total_materials = total_lectures
-    generated_notes = sum(
+    study_note_count = (
+        db.scalar(
+            select(func.count(StudyNote.id)).where(StudyNote.user_id == user.id)
+        )
+        or 0
+    )
+    ready_summary_count = sum(
         1
         for doc in documents
         if doc.status == "ready" and bool((doc.summary or "").strip())
     )
+    generated_notes = max(int(study_note_count), ready_summary_count)
     total_study_minutes = round(total_study_seconds / 60)
     average_quiz_score = (
         round(sum(a.score_percent for a in attempts) / len(attempts))

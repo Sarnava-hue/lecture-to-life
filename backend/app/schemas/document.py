@@ -101,6 +101,9 @@ class LectureResponse(BaseModel):
     source_type: LectureSourceType = Field(alias="sourceType")
     uploaded_at: str = Field(alias="uploadedAt")
     summary: str
+    summary_variants: dict[str, Any] = Field(
+        default_factory=dict, alias="summaryVariants"
+    )
     key_takeaways: list[str] = Field(alias="keyTakeaways")
     segments: list[LectureSegmentSchema]
     concept_nodes: list[ConceptNodeSchema] = Field(alias="conceptNodes")
@@ -240,6 +243,7 @@ def document_to_lecture_response(
         sourceType=normalized_source,
         uploadedAt=format_uploaded_at(document.created_at),
         summary=document.summary or "",
+        summaryVariants=dict(getattr(document, "summary_variants", None) or {}),
         keyTakeaways=list(document.key_takeaways or []),
         segments=[
             LectureSegmentSchema(**seg) for seg in (document.segments or [])

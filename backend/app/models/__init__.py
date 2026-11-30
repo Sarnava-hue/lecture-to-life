@@ -4,6 +4,7 @@ from app.models.lecture_chunk import LectureChunk
 from app.models.organization import Course, Folder, Subject, Tag, document_tags
 from app.models.processing_job import ProcessingJob
 from app.models.quiz import Quiz, QuizAttempt, QuizQuestion
+from app.models.study_note import StudyNote
 from app.models.tutor import StudyActivityLog, TutorMessage
 from app.models.user import PasswordResetToken, User, UserSession
 
@@ -18,6 +19,7 @@ __all__ = [
     "document_tags",
     "Document",
     "ProcessingJob",
+    "StudyNote",
     "LectureChunk",
     "Flashcard",
     "Quiz",

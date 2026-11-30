@@ -1,14 +1,23 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
   ArrowRight,
+  Bookmark,
   Check,
   Copy,
+  Download,
+  Edit3,
+  Highlighter,
+  Loader2,
   NotebookPen,
+  Plus,
+  Save,
   Search,
+  Sparkles,
+  Trash2,
   Upload,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -22,11 +31,43 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
 import { extractApiErrorMessage } from "@/lib/api-client";
-import { fetchLectures } from "@/lib/services/study-service";
-import type { Lecture } from "@/types/study";
+import {
+  deleteStudyNote,
+  downloadStudyNoteExport,
+  fetchLectures,
+  fetchStudyNotes,
+  generateStudyNote,
+  updateStudyNote,
+} from "@/lib/services/study-service";
+import type {
+  ExplanationLevel,
+  Lecture,
+  StudyNote,
+  StudyNoteAnnotation,
+  StudyNoteHighlight,
+  SummaryMode,
+} from "@/types/study";
+
+const SUMMARY_MODES: { value: SummaryMode; label: string }[] = [
+  { value: "quick", label: "Quick" },
+  { value: "detailed", label: "Detailed" },
+  { value: "topic", label: "Topic-wise" },
+  { value: "chapter", label: "Chapter-wise" },
+  { value: "exam", label: "Exam-oriented" },
+  { value: "revision", label: "Revision" },
+];
+
+const EXPLANATION_LEVELS: ExplanationLevel[] = [
+  "Beginner",
+  "Intermediate",
+  "Advanced",
+  "University",
+];
 
 export default function NotesPage() {
+  const [notes, setNotes] = useState<StudyNote[]>([]);
   const [lectures, setLectures] = useState<Lecture[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -34,16 +75,43 @@ export default function NotesPage() {
   const [query, setQuery] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  const [genLectureId, setGenLectureId] = useState("");
+  const [genMode, setGenMode] = useState<SummaryMode>("detailed");
+  const [genLevel, setGenLevel] = useState<ExplanationLevel>("Intermediate");
+  const [generating, setGenerating] = useState(false);
+
+  const [editing, setEditing] = useState(false);
+  const [draftTitle, setDraftTitle] = useState("");
+  const [draftSummary, setDraftSummary] = useState("");
+  const [draftCustomMarkdown, setDraftCustomMarkdown] = useState("");
+  const [savingEdits, setSavingEdits] = useState(false);
+
+  const [highlightText, setHighlightText] = useState("");
+  const [highlightNote, setHighlightNote] = useState("");
+  const [annotationText, setAnnotationText] = useState("");
+  const [exportingFmt, setExportingFmt] = useState<"pdf" | "docx" | null>(null);
+  const nextLocalIdRef = useRef(1);
+
   useEffect(() => {
     let cancelled = false;
-    void fetchLectures()
-      .then((data) => {
+    const urlLectureId =
+      typeof window !== "undefined"
+        ? new URLSearchParams(window.location.search).get("lectureId") ?? ""
+        : "";
+
+    void Promise.all([fetchStudyNotes(), fetchLectures()])
+      .then(([loadedNotes, loadedLectures]) => {
         if (cancelled) {
           return;
         }
-        const ready = data.filter((l) => l.status === "ready");
-        setLectures(ready);
-        setSelectedId((prev) => prev || ready[0]?.id || "");
+        const readyLectures = loadedLectures.filter((l) => l.status === "ready");
+        setNotes(loadedNotes);
+        setLectures(readyLectures);
+        const preferredNote = urlLectureId
+          ? loadedNotes.find((n) => n.lectureId === urlLectureId) ?? loadedNotes[0]
+          : loadedNotes[0];
+        setSelectedId(preferredNote?.id || "");
+        setGenLectureId(urlLectureId || readyLectures[0]?.id || "");
         setError("");
       })
       .catch((err) => {
@@ -62,50 +130,233 @@ export default function NotesPage() {
     };
   }, []);
 
-  const filteredLectures = useMemo(() => {
+  const filteredNotes = useMemo(() => {
     const normalized = query.trim().toLowerCase();
     if (!normalized) {
-      return lectures;
+      return notes;
     }
-    return lectures.filter(
-      (l) =>
-        l.title.toLowerCase().includes(normalized) ||
-        l.subject.toLowerCase().includes(normalized) ||
-        l.summary.toLowerCase().includes(normalized) ||
-        l.segments.some((s) => s.text.toLowerCase().includes(normalized))
+    return notes.filter(
+      (n) =>
+        n.title.toLowerCase().includes(normalized) ||
+        n.lectureTitle.toLowerCase().includes(normalized) ||
+        n.subject.toLowerCase().includes(normalized) ||
+        n.summaryText.toLowerCase().includes(normalized) ||
+        n.customMarkdown.toLowerCase().includes(normalized) ||
+        n.sections.some(
+          (s) =>
+            s.heading.toLowerCase().includes(normalized) ||
+            s.explanation.toLowerCase().includes(normalized)
+        ) ||
+        n.definitions.some(
+          (d) =>
+            d.term.toLowerCase().includes(normalized) ||
+            d.definition.toLowerCase().includes(normalized)
+        )
     );
-  }, [lectures, query]);
+  }, [notes, query]);
 
-  const activeLecture = useMemo(
+  const activeNote = useMemo(
     () =>
-      filteredLectures.find((l) => l.id === selectedId) ??
-      filteredLectures[0] ??
+      filteredNotes.find((n) => n.id === selectedId) ??
+      filteredNotes[0] ??
       null,
-    [filteredLectures, selectedId]
+    [filteredNotes, selectedId]
   );
 
-  async function copyNotes(lecture: Lecture) {
+  function startEditing(note: StudyNote) {
+    setDraftTitle(note.title);
+    setDraftSummary(note.summaryText);
+    setDraftCustomMarkdown(note.customMarkdown || "");
+    setEditing(true);
+  }
+
+  async function handleGenerateNote() {
+    if (!genLectureId || generating) {
+      return;
+    }
+    setGenerating(true);
+    setError("");
+    try {
+      const created = await generateStudyNote({
+        lectureId: genLectureId,
+        summaryMode: genMode,
+        explanationLevel: genLevel,
+      });
+      setNotes((prev) => [created, ...prev]);
+      setSelectedId(created.id);
+      setEditing(false);
+    } catch (err) {
+      setError(extractApiErrorMessage(err).message);
+    } finally {
+      setGenerating(false);
+    }
+  }
+
+  async function handleSaveEdits() {
+    if (!activeNote || savingEdits) {
+      return;
+    }
+    setSavingEdits(true);
+    setError("");
+    try {
+      const updated = await updateStudyNote(activeNote.id, {
+        title: draftTitle.trim() || activeNote.title,
+        summaryText: draftSummary,
+        customMarkdown: draftCustomMarkdown,
+      });
+      setNotes((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item))
+      );
+      setEditing(false);
+    } catch (err) {
+      setError(extractApiErrorMessage(err).message);
+    } finally {
+      setSavingEdits(false);
+    }
+  }
+
+  async function handleAddHighlight(prefillText?: string, sectionLabel = "") {
+    if (!activeNote) {
+      return;
+    }
+    const text = (prefillText ?? highlightText).trim();
+    if (!text) {
+      return;
+    }
+    nextLocalIdRef.current += 1;
+    const nextItem: StudyNoteHighlight = {
+      id: `hl-${nextLocalIdRef.current}`,
+      text,
+      color: "amber",
+      section: sectionLabel,
+      note: highlightNote.trim(),
+    };
+    const nextHighlights = [...activeNote.highlights, nextItem];
+    try {
+      const updated = await updateStudyNote(activeNote.id, {
+        highlights: nextHighlights,
+      });
+      setNotes((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item))
+      );
+      if (!prefillText) {
+        setHighlightText("");
+        setHighlightNote("");
+      }
+    } catch (err) {
+      setError(extractApiErrorMessage(err).message);
+    }
+  }
+
+  async function handleRemoveHighlight(hlId: string) {
+    if (!activeNote) {
+      return;
+    }
+    const nextHighlights = activeNote.highlights.filter((h) => h.id !== hlId);
+    try {
+      const updated = await updateStudyNote(activeNote.id, {
+        highlights: nextHighlights,
+      });
+      setNotes((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item))
+      );
+    } catch (err) {
+      setError(extractApiErrorMessage(err).message);
+    }
+  }
+
+  async function handleAddAnnotation() {
+    if (!activeNote || !annotationText.trim()) {
+      return;
+    }
+    nextLocalIdRef.current += 1;
+    const nextItem: StudyNoteAnnotation = {
+      id: `ann-${nextLocalIdRef.current}`,
+      target: activeNote.title,
+      content: annotationText.trim(),
+      createdAt: activeNote.updatedAt,
+    };
+    const nextAnnotations = [...activeNote.annotations, nextItem];
+    try {
+      const updated = await updateStudyNote(activeNote.id, {
+        annotations: nextAnnotations,
+      });
+      setNotes((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item))
+      );
+      setAnnotationText("");
+    } catch (err) {
+      setError(extractApiErrorMessage(err).message);
+    }
+  }
+
+  async function handleRemoveAnnotation(annId: string) {
+    if (!activeNote) {
+      return;
+    }
+    const nextAnnotations = activeNote.annotations.filter((a) => a.id !== annId);
+    try {
+      const updated = await updateStudyNote(activeNote.id, {
+        annotations: nextAnnotations,
+      });
+      setNotes((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item))
+      );
+    } catch (err) {
+      setError(extractApiErrorMessage(err).message);
+    }
+  }
+
+  async function handleDeleteNote(note: StudyNote) {
+    setError("");
+    const prev = notes;
+    setNotes((list) => list.filter((n) => n.id !== note.id));
+    try {
+      await deleteStudyNote(note.id);
+    } catch (err) {
+      setNotes(prev);
+      setError(extractApiErrorMessage(err).message);
+    }
+  }
+
+  async function handleExport(note: StudyNote, format: "pdf" | "docx") {
+    setExportingFmt(format);
+    setError("");
+    try {
+      const slug = note.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 50);
+      await downloadStudyNoteExport(note.id, format, slug || "study-notes");
+    } catch (err) {
+      setError(extractApiErrorMessage(err).message);
+    } finally {
+      setExportingFmt(null);
+    }
+  }
+
+  async function copyNotes(note: StudyNote) {
     const text = [
-      `# ${lecture.title} (${lecture.subject})`,
+      `# ${note.title} (${note.subject})`,
       "",
-      "## Executive Summary",
-      lecture.summary,
+      "## Summary",
+      note.summaryText,
       "",
-      "## Key Takeaways",
-      ...lecture.keyTakeaways.map((item) => `- ${item}`),
+      "## Key Facts",
+      ...note.keyFacts.map((item) => `- ${item}`),
+      "",
+      "## Exam Points",
+      ...note.examPoints.map((item) => `- ${item}`),
       "",
       "## Detailed Sections",
-      ...lecture.segments.map(
-        (seg) => `### ${seg.label} (${seg.reference})\n${seg.text}`
+      ...note.sections.map(
+        (sec) => `### ${sec.heading} (${sec.sourceRef || ""})\n${sec.explanation}`
       ),
     ].join("\n");
 
     try {
       await navigator.clipboard.writeText(text);
-      setCopiedId(lecture.id);
+      setCopiedId(note.id);
       setTimeout(() => setCopiedId(null), 2000);
     } catch {
-      // Ignore clipboard failures in restricted environments.
+      // Ignore clipboard failures in restricted contexts.
     }
   }
 
@@ -115,7 +366,7 @@ export default function NotesPage() {
         <div>
           <h1 className="text-3xl font-bold text-foreground">AI Study Notes</h1>
           <p className="mt-1.5 text-muted-foreground">
-            Browse generated lecture summaries, key takeaways, and extracted section notes.
+            Generate, edit, annotate, search, and export structured notebooks grounded in your lectures.
           </p>
         </div>
 
@@ -125,9 +376,73 @@ export default function NotesPage() {
           className="h-10 rounded-xl px-4 text-sm font-semibold"
         >
           <Upload size={16} />
-          New Lecture Notes
+          New Lecture Upload
         </Button>
       </div>
+
+      {lectures.length > 0 && (
+        <Card className="rounded-2xl py-4 shadow-sm">
+          <CardContent className="flex flex-col gap-3 px-5 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-1 flex-wrap items-center gap-2.5">
+              <Sparkles size={16} className="text-primary" />
+              <select
+                aria-label="Source Lecture"
+                value={genLectureId}
+                onChange={(e) => setGenLectureId(e.target.value)}
+                className="h-9 min-w-48 rounded-lg border border-input bg-background px-3 text-sm text-foreground"
+              >
+                {lectures.map((lec) => (
+                  <option key={lec.id} value={lec.id}>
+                    {lec.title}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Summary Mode"
+                value={genMode}
+                onChange={(e) => setGenMode(e.target.value as SummaryMode)}
+                className="h-9 rounded-lg border border-input bg-background px-3 text-sm text-foreground"
+              >
+                {SUMMARY_MODES.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Explanation Level"
+                value={genLevel}
+                onChange={(e) =>
+                  setGenLevel(e.target.value as ExplanationLevel)
+                }
+                className="h-9 rounded-lg border border-input bg-background px-3 text-sm text-foreground"
+              >
+                {EXPLANATION_LEVELS.map((lvl) => (
+                  <option key={lvl} value={lvl}>
+                    {lvl}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <Button
+              type="button"
+              size="sm"
+              disabled={!genLectureId || generating}
+              onClick={() => void handleGenerateNote()}
+            >
+              {generating ? (
+                <Loader2 size={15} className="animate-spin" />
+              ) : (
+                <Plus size={15} />
+              )}
+              Generate Structured Note
+            </Button>
+          </CardContent>
+        </Card>
+      )}
 
       {error && (
         <div
@@ -144,7 +459,7 @@ export default function NotesPage() {
           <Skeleton className="h-96 rounded-2xl lg:col-span-1" />
           <Skeleton className="h-96 rounded-2xl lg:col-span-3" />
         </div>
-      ) : lectures.length === 0 ? (
+      ) : notes.length === 0 ? (
         <Card className="rounded-2xl py-12 text-center shadow-sm">
           <CardContent className="space-y-3 px-6">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-primary/10 text-primary">
@@ -154,16 +469,20 @@ export default function NotesPage() {
               No study notes yet
             </h2>
             <p className="mx-auto max-w-md text-sm text-muted-foreground">
-              Upload a lecture document or recording to automatically generate structured summaries and section notes.
+              {lectures.length > 0
+                ? "Select one of your ready lectures above and click Generate Structured Note."
+                : "Upload a lecture document or recording to automatically generate structured summaries and section notes."}
             </p>
-            <Button
-              render={<Link href="/lectures/upload" />}
-              nativeButton={false}
-              size="sm"
-            >
-              <Upload size={15} />
-              Upload Lecture
-            </Button>
+            {lectures.length === 0 && (
+              <Button
+                render={<Link href="/lectures/upload" />}
+                nativeButton={false}
+                size="sm"
+              >
+                <Upload size={15} />
+                Upload Lecture
+              </Button>
+            )}
           </CardContent>
         </Card>
       ) : (
@@ -171,7 +490,7 @@ export default function NotesPage() {
           <Card className="h-fit rounded-2xl py-4 shadow-sm lg:col-span-1">
             <CardHeader className="space-y-3 px-4">
               <CardTitle className="text-sm font-semibold">
-                Lecture Notebooks
+                Study Notebooks ({notes.length})
               </CardTitle>
               <div className="relative">
                 <Search
@@ -189,18 +508,21 @@ export default function NotesPage() {
             </CardHeader>
 
             <CardContent className="space-y-1.5 px-3">
-              {filteredLectures.length === 0 ? (
+              {filteredNotes.length === 0 ? (
                 <p className="px-2 py-4 text-center text-xs text-muted-foreground">
                   No matching notes.
                 </p>
               ) : (
-                filteredLectures.map((lecture) => {
-                  const active = activeLecture?.id === lecture.id;
+                filteredNotes.map((note) => {
+                  const active = activeNote?.id === note.id;
                   return (
                     <button
-                      key={lecture.id}
+                      key={note.id}
                       type="button"
-                      onClick={() => setSelectedId(lecture.id)}
+                      onClick={() => {
+                        setSelectedId(note.id);
+                        setEditing(false);
+                      }}
                       className={`w-full rounded-xl px-3 py-2.5 text-left transition ${
                         active
                           ? "bg-primary text-primary-foreground"
@@ -208,7 +530,7 @@ export default function NotesPage() {
                       }`}
                     >
                       <p className="truncate text-sm font-medium">
-                        {lecture.title}
+                        {note.title}
                       </p>
                       <p
                         className={`mt-0.5 truncate text-xs ${
@@ -217,7 +539,7 @@ export default function NotesPage() {
                             : "text-muted-foreground"
                         }`}
                       >
-                        {lecture.subject} · {lecture.segments.length} sections
+                        {note.subject} · {note.summaryMode} · {note.explanationLevel}
                       </p>
                     </button>
                   );
@@ -227,21 +549,24 @@ export default function NotesPage() {
           </Card>
 
           <div className="space-y-5 lg:col-span-3">
-            {activeLecture && (
+            {activeNote && (
               <Card className="rounded-2xl py-6 shadow-sm">
                 <CardHeader className="flex flex-col gap-3 border-b border-border px-6 pb-5 sm:flex-row sm:items-start sm:justify-between">
                   <div className="space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2">
-                      <Badge variant="secondary">{activeLecture.subject}</Badge>
-                      <Badge variant="outline" className="uppercase">
-                        {activeLecture.sourceType}
+                      <Badge variant="secondary">{activeNote.subject}</Badge>
+                      <Badge variant="outline" className="capitalize">
+                        {activeNote.summaryMode}
+                      </Badge>
+                      <Badge variant="outline">
+                        {activeNote.explanationLevel}
                       </Badge>
                     </div>
                     <CardTitle className="text-2xl font-bold">
-                      {activeLecture.title}
+                      {activeNote.title}
                     </CardTitle>
                     <CardDescription>
-                      {activeLecture.duration} · {activeLecture.segments.length} extracted sections
+                      From {activeNote.lectureTitle} · {activeNote.sections.length} structured sections
                     </CardDescription>
                   </div>
 
@@ -250,17 +575,58 @@ export default function NotesPage() {
                       type="button"
                       variant="outline"
                       size="sm"
-                      onClick={() => void copyNotes(activeLecture)}
+                      onClick={() =>
+                        editing ? setEditing(false) : startEditing(activeNote)
+                      }
                     >
-                      {copiedId === activeLecture.id ? (
+                      <Edit3 size={14} />
+                      {editing ? "Cancel Edit" : "Edit Note"}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={exportingFmt !== null}
+                      onClick={() => void handleExport(activeNote, "pdf")}
+                    >
+                      <Download size={14} />
+                      {exportingFmt === "pdf" ? "Exporting..." : "PDF"}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={exportingFmt !== null}
+                      onClick={() => void handleExport(activeNote, "docx")}
+                    >
+                      <Download size={14} />
+                      {exportingFmt === "docx" ? "Exporting..." : "DOCX"}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void copyNotes(activeNote)}
+                    >
+                      {copiedId === activeNote.id ? (
                         <Check size={14} />
                       ) : (
                         <Copy size={14} />
                       )}
-                      {copiedId === activeLecture.id ? "Copied" : "Copy Notes"}
+                      {copiedId === activeNote.id ? "Copied" : "Copy"}
                     </Button>
                     <Button
-                      render={<Link href={`/lectures/${activeLecture.id}`} />}
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="text-destructive hover:text-destructive"
+                      onClick={() => void handleDeleteNote(activeNote)}
+                      aria-label={`Delete ${activeNote.title}`}
+                    >
+                      <Trash2 size={14} />
+                    </Button>
+                    <Button
+                      render={<Link href={`/lectures/${activeNote.lectureId}`} />}
                       nativeButton={false}
                       size="sm"
                     >
@@ -271,61 +637,448 @@ export default function NotesPage() {
                 </CardHeader>
 
                 <CardContent className="space-y-6 px-6 pt-5">
-                  <div>
-                    <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-                      Executive Summary
-                    </h2>
-                    <p className="mt-2 leading-7 text-foreground/90">
-                      {activeLecture.summary}
-                    </p>
-                  </div>
-
-                  {activeLecture.keyTakeaways.length > 0 && (
+                  {editing ? (
+                    <div className="space-y-4 rounded-xl border border-primary/25 bg-muted/30 p-4">
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="edit-note-title"
+                          className="text-xs font-semibold uppercase text-muted-foreground"
+                        >
+                          Notebook Title
+                        </label>
+                        <Input
+                          id="edit-note-title"
+                          value={draftTitle}
+                          onChange={(e) => setDraftTitle(e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="edit-note-summary"
+                          className="text-xs font-semibold uppercase text-muted-foreground"
+                        >
+                          Summary
+                        </label>
+                        <Textarea
+                          id="edit-note-summary"
+                          rows={4}
+                          value={draftSummary}
+                          onChange={(e) => setDraftSummary(e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="edit-note-markdown"
+                          className="text-xs font-semibold uppercase text-muted-foreground"
+                        >
+                          Personal Supplementary Notes
+                        </label>
+                        <Textarea
+                          id="edit-note-markdown"
+                          rows={4}
+                          value={draftCustomMarkdown}
+                          onChange={(e) => setDraftCustomMarkdown(e.target.value)}
+                          placeholder="Add your own explanations, formulas, mnemonics, or exam reminders..."
+                        />
+                      </div>
+                      <div className="flex justify-end gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setEditing(false)}
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={savingEdits}
+                          onClick={() => void handleSaveEdits()}
+                        >
+                          <Save size={14} />
+                          {savingEdits ? "Saving..." : "Save Changes"}
+                        </Button>
+                      </div>
+                    </div>
+                  ) : (
                     <div>
                       <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-                        Key Takeaways
+                        Summary
                       </h2>
-                      <ul className="mt-3 space-y-2">
-                        {activeLecture.keyTakeaways.map((point, index) => (
-                          <li
-                            key={`${activeLecture.id}-tk-${index}`}
-                            className="flex items-start gap-3 rounded-xl border border-border bg-muted/25 p-3.5 text-sm leading-6"
-                          >
-                            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
-                              {index + 1}
-                            </span>
-                            <span>{point}</span>
-                          </li>
-                        ))}
-                      </ul>
+                      <p className="mt-2 leading-7 text-foreground/90">
+                        {activeNote.summaryText}
+                      </p>
+                      {activeNote.customMarkdown && (
+                        <div className="mt-4 rounded-xl border border-primary/20 bg-primary/5 p-3.5 text-sm leading-6 text-foreground">
+                          <p className="mb-1 text-xs font-semibold uppercase text-primary">
+                            Personal Notes
+                          </p>
+                          <p className="whitespace-pre-line">
+                            {activeNote.customMarkdown}
+                          </p>
+                        </div>
+                      )}
                     </div>
                   )}
 
-                  {activeLecture.segments.length > 0 && (
+                  {activeNote.importantConcepts.length > 0 && (
                     <div>
                       <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-                        Section Breakdown
+                        Important Concepts
                       </h2>
-                      <div className="mt-3 space-y-3">
-                        {activeLecture.segments.map((seg) => (
+                      <div className="mt-2.5 flex flex-wrap gap-2">
+                        {activeNote.importantConcepts.map((c, idx) => (
+                          <Badge key={`${activeNote.id}-ic-${idx}`} variant="secondary">
+                            {c}
+                          </Badge>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {activeNote.definitions.length > 0 && (
+                    <div>
+                      <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                        Definitions
+                      </h2>
+                      <div className="mt-2.5 grid gap-3 md:grid-cols-2">
+                        {activeNote.definitions.map((item, idx) => (
                           <div
-                            key={seg.id}
-                            className="rounded-xl border border-border bg-muted/20 p-4"
+                            key={`${activeNote.id}-def-${idx}`}
+                            className="rounded-xl border border-border bg-muted/25 p-3.5 text-sm"
                           >
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <h3 className="font-semibold text-foreground">
-                                {seg.label}
-                              </h3>
-                              <Badge variant="secondary">{seg.reference}</Badge>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-foreground">
+                                {item.term}
+                              </span>
+                              {item.sourceRef && (
+                                <Badge variant="outline" className="text-[10px]">
+                                  {item.sourceRef}
+                                </Badge>
+                              )}
                             </div>
-                            <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                              {seg.text}
+                            <p className="mt-1 text-muted-foreground">
+                              {item.definition}
                             </p>
                           </div>
                         ))}
                       </div>
                     </div>
                   )}
+
+                  {activeNote.formulas.length > 0 && (
+                    <div>
+                      <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                        Formulas
+                      </h2>
+                      <div className="mt-2.5 space-y-2.5">
+                        {activeNote.formulas.map((f, idx) => (
+                          <div
+                            key={`${activeNote.id}-f-${idx}`}
+                            className="rounded-xl border border-border bg-muted/30 p-3.5 text-sm"
+                          >
+                            <p className="font-semibold text-foreground">{f.name}</p>
+                            <code className="mt-1 block rounded bg-background px-2.5 py-1.5 font-mono text-xs text-primary">
+                              {f.expression}
+                            </code>
+                            {f.explanation && (
+                              <p className="mt-1.5 text-xs text-muted-foreground">
+                                {f.explanation}
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {activeNote.examples.length > 0 && (
+                    <div>
+                      <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                        Examples
+                      </h2>
+                      <div className="mt-2.5 space-y-2.5">
+                        {activeNote.examples.map((ex, idx) => (
+                          <div
+                            key={`${activeNote.id}-ex-${idx}`}
+                            className="rounded-xl border border-border bg-muted/20 p-3.5 text-sm"
+                          >
+                            <p className="font-semibold text-foreground">{ex.title}</p>
+                            <p className="mt-1 text-muted-foreground">{ex.content}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {activeNote.comparisons.length > 0 && (
+                    <div>
+                      <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                        Comparisons
+                      </h2>
+                      <div className="mt-2.5 space-y-3">
+                        {activeNote.comparisons.map((comp, idx) => (
+                          <div
+                            key={`${activeNote.id}-cmp-${idx}`}
+                            className="rounded-xl border border-border p-3.5 text-sm"
+                          >
+                            <p className="mb-2 font-semibold text-foreground">
+                              {comp.title}
+                            </p>
+                            <div className="grid gap-3 md:grid-cols-2">
+                              <div className="rounded-lg bg-muted/30 p-3">
+                                <p className="font-medium text-foreground">
+                                  {comp.leftLabel}
+                                </p>
+                                <ul className="mt-1 list-disc pl-4 text-xs text-muted-foreground">
+                                  {comp.leftPoints.map((pt, pIdx) => (
+                                    <li key={pIdx}>{pt}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                              <div className="rounded-lg bg-muted/30 p-3">
+                                <p className="font-medium text-foreground">
+                                  {comp.rightLabel}
+                                </p>
+                                <ul className="mt-1 list-disc pl-4 text-xs text-muted-foreground">
+                                  {comp.rightPoints.map((pt, pIdx) => (
+                                    <li key={pIdx}>{pt}</li>
+                                  ))}
+                                </ul>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {activeNote.advantagesDisadvantages.length > 0 && (
+                    <div>
+                      <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                        Advantages &amp; Disadvantages
+                      </h2>
+                      <div className="mt-2.5 space-y-2.5">
+                        {activeNote.advantagesDisadvantages.map((pc, idx) => (
+                          <div
+                            key={`${activeNote.id}-pc-${idx}`}
+                            className="grid gap-3 rounded-xl border border-border p-3.5 text-sm md:grid-cols-2"
+                          >
+                            <div>
+                              <p className="font-semibold text-emerald-600 dark:text-emerald-400">
+                                Advantages ({pc.topic})
+                              </p>
+                              <ul className="mt-1 list-disc pl-4 text-xs text-muted-foreground">
+                                {pc.advantages.map((a, aIdx) => (
+                                  <li key={aIdx}>{a}</li>
+                                ))}
+                              </ul>
+                            </div>
+                            <div>
+                              <p className="font-semibold text-destructive">
+                                Disadvantages
+                              </p>
+                              <ul className="mt-1 list-disc pl-4 text-xs text-muted-foreground">
+                                {pc.disadvantages.map((d, dIdx) => (
+                                  <li key={dIdx}>{d}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid gap-4 md:grid-cols-2">
+                    {activeNote.keyFacts.length > 0 && (
+                      <div>
+                        <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                          Key Facts
+                        </h2>
+                        <ul className="mt-2.5 space-y-2">
+                          {activeNote.keyFacts.map((point, index) => (
+                            <li
+                              key={`${activeNote.id}-kf-${index}`}
+                              className="flex items-start gap-2.5 rounded-xl border border-border bg-muted/25 p-3 text-sm"
+                            >
+                              <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[11px] font-semibold text-primary">
+                                {index + 1}
+                              </span>
+                              <span>{point}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {activeNote.examPoints.length > 0 && (
+                      <div>
+                        <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                          Exam-Oriented &amp; Revision Points
+                        </h2>
+                        <ul className="mt-2.5 space-y-2">
+                          {activeNote.examPoints.map((point, index) => (
+                            <li
+                              key={`${activeNote.id}-ep-${index}`}
+                              className="flex items-start gap-2.5 rounded-xl border border-primary/20 bg-primary/5 p-3 text-sm"
+                            >
+                              <Bookmark size={14} className="mt-0.5 shrink-0 text-primary" />
+                              <span>{point}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+
+                  {activeNote.sections.length > 0 && (
+                    <div>
+                      <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                        Detailed Section Notes
+                      </h2>
+                      <div className="mt-3 space-y-3">
+                        {activeNote.sections.map((sec, sIdx) => (
+                          <div
+                            key={`${activeNote.id}-sec-${sIdx}`}
+                            className="rounded-xl border border-border bg-muted/20 p-4"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <h3 className="font-semibold text-foreground">
+                                {sec.heading}
+                              </h3>
+                              <div className="flex items-center gap-2">
+                                {sec.sourceRef && (
+                                  <Badge variant="secondary">{sec.sourceRef}</Badge>
+                                )}
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="ghost"
+                                  onClick={() =>
+                                    void handleAddHighlight(
+                                      sec.explanation.slice(0, 160),
+                                      sec.heading
+                                    )
+                                  }
+                                >
+                                  <Highlighter size={12} />
+                                  Highlight
+                                </Button>
+                              </div>
+                            </div>
+                            <p className="mt-2 text-sm leading-6 text-muted-foreground">
+                              {sec.explanation}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid gap-4 border-t border-border pt-5 md:grid-cols-2">
+                    <div className="space-y-3">
+                      <h2 className="flex items-center gap-1.5 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                        <Highlighter size={14} />
+                        Highlights ({activeNote.highlights.length})
+                      </h2>
+                      <div className="flex flex-col gap-2">
+                        <Input
+                          value={highlightText}
+                          onChange={(e) => setHighlightText(e.target.value)}
+                          placeholder="Paste or type a key excerpt to highlight..."
+                          className="h-8 text-xs"
+                        />
+                        <div className="flex gap-2">
+                          <Input
+                            value={highlightNote}
+                            onChange={(e) => setHighlightNote(e.target.value)}
+                            placeholder="Optional short note..."
+                            className="h-8 text-xs"
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={!highlightText.trim()}
+                            onClick={() => void handleAddHighlight()}
+                          >
+                            Add
+                          </Button>
+                        </div>
+                      </div>
+                      <div className="space-y-2">
+                        {activeNote.highlights.map((hl) => (
+                          <div
+                            key={hl.id}
+                            className="flex items-start justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs"
+                          >
+                            <div>
+                              <p className="font-medium text-foreground">
+                                &ldquo;{hl.text}&rdquo;
+                              </p>
+                              {hl.note && (
+                                <p className="mt-0.5 text-muted-foreground">
+                                  {hl.note}
+                                </p>
+                              )}
+                            </div>
+                            <Button
+                              type="button"
+                              size="icon-xs"
+                              variant="ghost"
+                              onClick={() => void handleRemoveHighlight(hl.id)}
+                              aria-label="Remove highlight"
+                            >
+                              <Trash2 size={12} />
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-3">
+                      <h2 className="flex items-center gap-1.5 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                        <NotebookPen size={14} />
+                        Personal Annotations ({activeNote.annotations.length})
+                      </h2>
+                      <div className="flex gap-2">
+                        <Input
+                          value={annotationText}
+                          onChange={(e) => setAnnotationText(e.target.value)}
+                          placeholder="Add an annotation or reminder..."
+                          className="h-8 text-xs"
+                        />
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={!annotationText.trim()}
+                          onClick={() => void handleAddAnnotation()}
+                        >
+                          Save
+                        </Button>
+                      </div>
+                      <div className="space-y-2">
+                        {activeNote.annotations.map((ann) => (
+                          <div
+                            key={ann.id}
+                            className="flex items-start justify-between gap-2 rounded-lg border border-border bg-muted/30 p-2.5 text-xs"
+                          >
+                            <p className="text-foreground">{ann.content}</p>
+                            <Button
+                              type="button"
+                              size="icon-xs"
+                              variant="ghost"
+                              onClick={() => void handleRemoveAnnotation(ann.id)}
+                              aria-label="Remove annotation"
+                            >
+                              <Trash2 size={12} />
+                            </Button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
                 </CardContent>
               </Card>
             )}

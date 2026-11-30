@@ -12,11 +12,16 @@ from app.models.flashcard import Flashcard
 from app.models.lecture_chunk import LectureChunk
 from app.models.processing_job import ProcessingJob
 from app.models.quiz import Quiz, QuizQuestion
+from app.models.study_note import StudyNote
 from app.models.tutor import StudyActivityLog
 from app.models.user import User
 from app.services.chunking_service import chunk_segments
 from app.services.extraction_service import extract_lecture_content
-from app.services.gemini_service import embed_texts, generate_study_bundle
+from app.services.gemini_service import (
+    build_deterministic_study_note,
+    embed_texts,
+    generate_study_bundle,
+)
 from app.utils.file_utils import resolve_safe_stored_path
 
 
@@ -242,6 +247,91 @@ def _run_single_attempt(
             )
 
             completed_at = datetime.now(timezone.utc)
+            default_sections = [
+                {
+                    "heading": str(seg.get("label") or f"Section {idx}"),
+                    "content": str(seg.get("text") or "")[:360].strip(),
+                    "sourceRef": str(seg.get("reference") or ""),
+                }
+                for idx, seg in enumerate(segments[:10], start=1)
+                if str(seg.get("text") or "").strip()
+            ]
+            detailed_variant = {
+                "mode": "detailed",
+                "explanationLevel": explanation_level,
+                "summary": document.summary,
+                "keyTakeaways": list(document.key_takeaways or []),
+                "sections": default_sections,
+                "updatedAt": completed_at.isoformat(),
+            }
+            document.summary_variants = {
+                **(dict(getattr(document, "summary_variants", None) or {})),
+                "detailed": detailed_variant,
+                f"detailed:{explanation_level}": detailed_variant,
+            }
+
+            note_payload = build_deterministic_study_note(
+                title=document.title or document.filename,
+                subject=document.subject or "General",
+                summary_text=document.summary,
+                key_takeaways=list(document.key_takeaways or []),
+                segments=segments,
+                summary_mode="detailed",
+                explanation_level=explanation_level,
+            )
+            existing_note = db.scalar(
+                select(StudyNote)
+                .where(
+                    StudyNote.document_id == document.id,
+                    StudyNote.user_id == document.user_id,
+                )
+                .order_by(StudyNote.id.asc())
+            )
+            if existing_note is not None:
+                existing_note.title = note_payload["title"][:255]
+                existing_note.explanation_level = note_payload["explanation_level"]
+                existing_note.summary_text = note_payload["summary_text"]
+                existing_note.sections = note_payload["sections"]
+                existing_note.definitions = note_payload["definitions"]
+                existing_note.important_concepts = note_payload["important_concepts"]
+                existing_note.formulas = note_payload["formulas"]
+                existing_note.examples = note_payload["examples"]
+                existing_note.comparisons = note_payload["comparisons"]
+                existing_note.advantages_disadvantages = note_payload[
+                    "advantages_disadvantages"
+                ]
+                existing_note.key_facts = note_payload["key_facts"]
+                existing_note.exam_points = note_payload["exam_points"]
+                existing_note.revision_points = note_payload["revision_points"]
+                existing_note.source_references = note_payload["source_references"]
+            else:
+                db.add(
+                    StudyNote(
+                        user_id=document.user_id,
+                        document_id=document.id,
+                        title=note_payload["title"][:255],
+                        summary_mode=note_payload["summary_mode"],
+                        explanation_level=note_payload["explanation_level"],
+                        summary_text=note_payload["summary_text"],
+                        sections=note_payload["sections"],
+                        definitions=note_payload["definitions"],
+                        important_concepts=note_payload["important_concepts"],
+                        formulas=note_payload["formulas"],
+                        examples=note_payload["examples"],
+                        comparisons=note_payload["comparisons"],
+                        advantages_disadvantages=note_payload[
+                            "advantages_disadvantages"
+                        ],
+                        key_facts=note_payload["key_facts"],
+                        exam_points=note_payload["exam_points"],
+                        revision_points=note_payload["revision_points"],
+                        source_references=note_payload["source_references"],
+                        highlights=[],
+                        annotations=[],
+                        custom_markdown="",
+                    )
+                )
+
             document.status = "ready"
             document.progress = 100
             document.error_message = None

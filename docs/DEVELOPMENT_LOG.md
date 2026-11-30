@@ -55,3 +55,10 @@
 - Added `GET /api/v1/lectures/{id}/jobs` and expanded `GET /api/v1/lectures/{id}/status` and `LectureResponse` with `latestJob`, `processingStage`, and `processingAttempts`.
 - Upgraded `extraction_service.py` with `PyMuPDF` table extraction + full-page raster OCR fallback, `python-docx` table extraction, LibreOffice/`.ppt` UTF-16LE handling, and `ffmpeg` audio track extraction + keyframe OCR + Whisper CLI hook alongside Gemini transcription fallback.
 - Updated `docker-compose.yml` (`pgvector/pgvector:pg16`, `redis:7-alpine`, `worker` service) and frontend status/retry UI across `LectureUploader.tsx`, `LectureLibrary.tsx`, `Navbar.tsx`, `/materials`, and `/lectures/[id]`.
+
+## Step 4 — Multi-Mode Summarization, Structured Study Notes & Hybrid pgvector RAG
+
+- Added `study_notes` table, `documents.summary_variants`, and `tutor_messages.mode` / `response_style` via Alembic revision `c3d4e5f6a7b2`.
+- Added `POST /api/v1/lectures/{id}/summarize` generating and caching 6 summary modes (`quick`, `detailed`, `topic`, `chapter`, `exam`, `revision`) across 4 explanation depths (`Beginner`, `Intermediate`, `Advanced`, `University`).
+- Built `/api/v1/notes` CRUD + search + `/generate` + binary `/export?format=pdf|docx` powered by `PyMuPDF` and `python-docx`, with editable sections, definitions, formulas, examples, comparisons, pros/cons, exam points, highlights, and personal annotations.
+- Upgraded `rag_service.py` with PostgreSQL `pgvector` cosine `<=>` acceleration (with automatic Python hybrid fallback), lexical + bigram reranking, out-of-scope guardrails, and `lecture` vs. `general` mode + `responseStyle` framing across `/api/v1/tutor`, `LectureDetailTabs.tsx`, `/notes`, and `TutorWorkspace.tsx`.

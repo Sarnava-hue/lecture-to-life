@@ -1,10 +1,16 @@
 import type {
+  ExplanationLevel,
   FlashcardMastery,
   Lecture,
   LectureStatus,
   QuizScorePoint,
+  StudyNoteAnnotation,
+  StudyNoteHighlight,
   SubjectMasteryPoint,
+  SummaryMode,
   TutorCitation,
+  TutorMode,
+  TutorResponseStyle,
   WeeklyStudyPoint,
 } from "@/types/study";
 
@@ -225,11 +231,42 @@ export interface SubmitQuizResponse {
 export interface TutorAskRequest {
   question: string;
   lectureId?: string;
+  mode?: TutorMode;
+  responseStyle?: TutorResponseStyle;
 }
 
 export interface TutorAskResponse {
   answer: string;
   citations: TutorCitation[];
+  mode?: TutorMode;
+  responseStyle?: TutorResponseStyle;
+}
+
+export interface SummarizeLectureRequest {
+  mode: SummaryMode;
+  explanationLevel?: ExplanationLevel;
+  regenerate?: boolean;
+}
+
+export interface GenerateStudyNoteRequest {
+  lectureId: string;
+  summaryMode?: SummaryMode;
+  explanationLevel?: ExplanationLevel;
+  title?: string;
+}
+
+export interface UpdateStudyNoteRequest {
+  title?: string;
+  summaryMode?: SummaryMode;
+  explanationLevel?: ExplanationLevel;
+  summaryText?: string;
+  importantConcepts?: string[];
+  keyFacts?: string[];
+  examPoints?: string[];
+  revisionPoints?: string[];
+  highlights?: StudyNoteHighlight[];
+  annotations?: StudyNoteAnnotation[];
+  customMarkdown?: string;
 }
 
 export interface ProgressAnalyticsResponse {

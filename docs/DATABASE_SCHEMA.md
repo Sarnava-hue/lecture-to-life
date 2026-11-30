@@ -19,6 +19,7 @@ erDiagram
     documents ||--o{ tutor_messages : scopes
     documents ||--o{ study_activity_logs : tracks
     documents ||--o{ processing_jobs : executes
+    documents ||--o{ study_notes : builds
 
     quizzes ||--o{ quiz_questions : contains
     quizzes ||--o{ quiz_attempts : records
@@ -35,14 +36,15 @@ erDiagram
 | `courses` | Courses linked to subjects | `id`, `user_id`, `subject_id`, `code`, `title`, `instructor`, `term`, `created_at`, `updated_at` |
 | `folders` | Hierarchical material folders | `id`, `user_id`, `parent_id`, `subject_id`, `name`, `created_at` |
 | `tags` & `document_tags` | User-scoped material tags | `id`, `user_id`, `name`, `color` + `document_id`, `tag_id` |
-| `documents` | Uploaded lectures & generated summary/concept map | `id`, `user_id`, `subject_id`, `course_id`, `folder_id`, `title`, `subject`, `filename`, `content_type`, `source_type`, `duration`, `file_size`, `file_hash`, `is_archived`, `storage_path`, `status`, `progress`, `error_message`, `targets`, `extracted_text`, `summary`, `key_takeaways` (`JSONB`), `segments` (`JSONB`), `concept_nodes` (`JSONB`), `concept_edges` (`JSONB`), `created_at`, `updated_at` |
+| `documents` | Uploaded lectures & generated summary/concept map | `id`, `user_id`, `subject_id`, `course_id`, `folder_id`, `title`, `subject`, `filename`, `content_type`, `source_type`, `duration`, `file_size`, `file_hash`, `is_archived`, `storage_path`, `status`, `progress`, `error_message`, `targets`, `extracted_text`, `summary`, `summary_variants` (`JSONB`), `key_takeaways` (`JSONB`), `segments` (`JSONB`), `concept_nodes` (`JSONB`), `concept_edges` (`JSONB`), `created_at`, `updated_at` |
+| `study_notes` | Structured editable AI study notebooks & exports | `id`, `user_id`, `document_id`, `title`, `summary_mode`, `explanation_level`, `summary_text`, `sections`, `definitions`, `important_concepts`, `formulas`, `examples`, `comparisons`, `advantages_disadvantages`, `key_facts`, `exam_points`, `revision_points`, `source_references`, `highlights`, `annotations`, `custom_markdown` |
 | `processing_jobs` | Background queue state, stages, retries & errors | `id`, `document_id`, `user_id`, `job_type`, `status`, `stage`, `progress`, `attempts`, `max_attempts`, `queue_backend`, `celery_task_id`, `error_message`, `details` (`JSONB`), `started_at`, `completed_at`, `created_at`, `updated_at` |
 | `lecture_chunks` | RAG chunks & embedding vectors | `id`, `document_id`, `user_id`, `chunk_index`, `segment_id`, `label`, `reference`, `text`, `embedding` (`JSONB`) |
 | `flashcards` | Active-recall cards & SM-2 state | `id`, `user_id`, `document_id`, `front`, `back`, `hint`, `mastery`, `ease_factor`, `interval_days`, `repetitions`, `next_review_at`, `next_review_label` |
 | `quizzes` | Generated practice quizzes | `id`, `user_id`, `document_id`, `title`, `difficulty`, `estimated_minutes` |
 | `quiz_questions` | Multiple-choice questions | `id`, `quiz_id`, `question_index`, `question`, `options` (`JSONB`), `correct_index`, `explanation`, `source_ref` |
 | `quiz_attempts` | Submitted answers & grades | `id`, `user_id`, `quiz_id`, `answers` (`JSONB`), `correct_count`, `total_questions`, `score_percent`, `elapsed_seconds` |
-| `tutor_messages` | Persisted AI Tutor history | `id`, `user_id`, `document_id` (nullable), `role`, `content`, `citations` (`JSONB`) |
+| `tutor_messages` | Persisted AI Tutor history & mode state | `id`, `user_id`, `document_id` (nullable), `role`, `mode`, `response_style`, `content`, `citations` (`JSONB`) |
 | `study_activity_logs` | Daily study telemetry | `id`, `user_id`, `document_id` (nullable), `activity_type`, `duration_seconds`, `cards_count`, `created_at` |
 
 ## Migration Chain
@@ -57,3 +59,4 @@ erDiagram
 8. `7b3e1a9d4c2f` — Add `users` profile/preference columns plus `user_sessions` and `password_reset_tokens`
 9. `a1f4c8d2e9b0` — Add `subjects`, `courses`, `folders`, `tags`, `document_tags`, and `documents` organization/dedup columns
 10. `b2c3d4e5f6a1` — Add `processing_jobs` table and set `documents.status` server default to `"pending"`
+11. `c3d4e5f6a7b2` — Add `study_notes` table, `documents.summary_variants`, and `tutor_messages.mode` / `response_style`

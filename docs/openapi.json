@@ -1884,6 +1884,385 @@
         }
       }
     },
+    "/api/v1/lectures/{lecture_id}/summarize": {
+      "post": {
+        "tags": [
+          "Lectures"
+        ],
+        "summary": "Summarize Lecture",
+        "description": "Generate or retrieve a cached multi-mode grounded summary for an owned lecture.",
+        "operationId": "summarize_lecture_api_v1_lectures__lecture_id__summarize_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "lecture_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Lecture Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SummarizeLectureRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LectureSummaryVariantResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notes": {
+      "get": {
+        "tags": [
+          "Study Notes"
+        ],
+        "summary": "List Study Notes",
+        "description": "List structured study notes belonging to the authenticated user.",
+        "operationId": "list_study_notes_api_v1_notes_get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "lecture_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lecture Id"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StudyNoteResponse"
+                  },
+                  "title": "Response List Study Notes Api V1 Notes Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notes/generate": {
+      "post": {
+        "tags": [
+          "Study Notes"
+        ],
+        "summary": "Generate Study Note",
+        "description": "Generate and persist structured study notes for an owned ready lecture.",
+        "operationId": "generate_study_note_api_v1_notes_generate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateStudyNoteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyNoteResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/notes/{note_id}": {
+      "get": {
+        "tags": [
+          "Study Notes"
+        ],
+        "summary": "Get Study Note",
+        "description": "Fetch a single structured study note owned by the user.",
+        "operationId": "get_study_note_api_v1_notes__note_id__get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "note_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Note Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyNoteResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Study Notes"
+        ],
+        "summary": "Update Study Note",
+        "description": "Edit structured note content, highlights, annotations, or custom markdown.",
+        "operationId": "update_study_note_api_v1_notes__note_id__patch",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "note_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Note Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateStudyNoteRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyNoteResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Study Notes"
+        ],
+        "summary": "Delete Study Note",
+        "description": "Delete an owned study note.",
+        "operationId": "delete_study_note_api_v1_notes__note_id__delete",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "note_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Note Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notes/{note_id}/export": {
+      "get": {
+        "tags": [
+          "Study Notes"
+        ],
+        "summary": "Export Study Note",
+        "description": "Export an owned StudyNote as a downloadable PDF or DOCX document.",
+        "operationId": "export_study_note_api_v1_notes__note_id__export_get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "note_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Note Id"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "pdf",
+              "title": "Format"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/flashcards": {
       "get": {
         "tags": [
@@ -3274,6 +3653,61 @@
         ],
         "title": "ForgotPasswordRequest"
       },
+      "GenerateStudyNoteRequest": {
+        "properties": {
+          "lectureId": {
+            "type": "string",
+            "title": "Lectureid"
+          },
+          "summaryMode": {
+            "type": "string",
+            "enum": [
+              "quick",
+              "detailed",
+              "topic",
+              "chapter",
+              "exam",
+              "revision"
+            ],
+            "title": "Summarymode",
+            "default": "detailed"
+          },
+          "explanationLevel": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "Beginner",
+                  "Intermediate",
+                  "Advanced",
+                  "University"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explanationlevel"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lectureId"
+        ],
+        "title": "GenerateStudyNoteRequest"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -3461,6 +3895,11 @@
             "type": "string",
             "title": "Summary"
           },
+          "summaryVariants": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Summaryvariants"
+          },
           "keyTakeaways": {
             "items": {
               "type": "string"
@@ -3647,6 +4086,67 @@
         ],
         "title": "LectureStatusResponse",
         "description": "Response returned by GET /api/v1/lectures/{id}/status."
+      },
+      "LectureSummaryVariantResponse": {
+        "properties": {
+          "lectureId": {
+            "type": "string",
+            "title": "Lectureid"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "quick",
+              "detailed",
+              "topic",
+              "chapter",
+              "exam",
+              "revision"
+            ],
+            "title": "Mode"
+          },
+          "explanationLevel": {
+            "type": "string",
+            "enum": [
+              "Beginner",
+              "Intermediate",
+              "Advanced",
+              "University"
+            ],
+            "title": "Explanationlevel"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "keyTakeaways": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Keytakeaways"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/SummarySectionSchema"
+            },
+            "type": "array",
+            "title": "Sections"
+          },
+          "updatedAt": {
+            "type": "string",
+            "title": "Updatedat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lectureId",
+          "mode",
+          "explanationLevel",
+          "summary",
+          "updatedAt"
+        ],
+        "title": "LectureSummaryVariantResponse"
       },
       "LogoutAllRequest": {
         "properties": {
@@ -4276,6 +4776,406 @@
         ],
         "title": "ReviewFlashcardRequest"
       },
+      "StudyNoteAnnotationSchema": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "target": {
+            "type": "string",
+            "title": "Target",
+            "default": ""
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "content"
+        ],
+        "title": "StudyNoteAnnotationSchema"
+      },
+      "StudyNoteComparisonSchema": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "leftLabel": {
+            "type": "string",
+            "title": "Leftlabel"
+          },
+          "leftPoints": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Leftpoints"
+          },
+          "rightLabel": {
+            "type": "string",
+            "title": "Rightlabel"
+          },
+          "rightPoints": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Rightpoints"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "leftLabel",
+          "rightLabel"
+        ],
+        "title": "StudyNoteComparisonSchema"
+      },
+      "StudyNoteDefinitionSchema": {
+        "properties": {
+          "term": {
+            "type": "string",
+            "title": "Term"
+          },
+          "definition": {
+            "type": "string",
+            "title": "Definition"
+          },
+          "sourceRef": {
+            "type": "string",
+            "title": "Sourceref",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "term",
+          "definition"
+        ],
+        "title": "StudyNoteDefinitionSchema"
+      },
+      "StudyNoteExampleSchema": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "sourceRef": {
+            "type": "string",
+            "title": "Sourceref",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "content"
+        ],
+        "title": "StudyNoteExampleSchema"
+      },
+      "StudyNoteFormulaSchema": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "expression": {
+            "type": "string",
+            "title": "Expression"
+          },
+          "explanation": {
+            "type": "string",
+            "title": "Explanation",
+            "default": ""
+          },
+          "sourceRef": {
+            "type": "string",
+            "title": "Sourceref",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "expression"
+        ],
+        "title": "StudyNoteFormulaSchema"
+      },
+      "StudyNoteHighlightSchema": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "color": {
+            "type": "string",
+            "title": "Color",
+            "default": "amber"
+          },
+          "section": {
+            "type": "string",
+            "title": "Section",
+            "default": ""
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "text"
+        ],
+        "title": "StudyNoteHighlightSchema"
+      },
+      "StudyNoteProsConsSchema": {
+        "properties": {
+          "topic": {
+            "type": "string",
+            "title": "Topic"
+          },
+          "advantages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Advantages"
+          },
+          "disadvantages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Disadvantages"
+          }
+        },
+        "type": "object",
+        "required": [
+          "topic"
+        ],
+        "title": "StudyNoteProsConsSchema"
+      },
+      "StudyNoteResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "lectureId": {
+            "type": "string",
+            "title": "Lectureid"
+          },
+          "lectureTitle": {
+            "type": "string",
+            "title": "Lecturetitle"
+          },
+          "subject": {
+            "type": "string",
+            "title": "Subject"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "summaryMode": {
+            "type": "string",
+            "enum": [
+              "quick",
+              "detailed",
+              "topic",
+              "chapter",
+              "exam",
+              "revision"
+            ],
+            "title": "Summarymode"
+          },
+          "explanationLevel": {
+            "type": "string",
+            "enum": [
+              "Beginner",
+              "Intermediate",
+              "Advanced",
+              "University"
+            ],
+            "title": "Explanationlevel"
+          },
+          "summaryText": {
+            "type": "string",
+            "title": "Summarytext"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/StudyNoteSectionSchema"
+            },
+            "type": "array",
+            "title": "Sections"
+          },
+          "definitions": {
+            "items": {
+              "$ref": "#/components/schemas/StudyNoteDefinitionSchema"
+            },
+            "type": "array",
+            "title": "Definitions"
+          },
+          "importantConcepts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Importantconcepts"
+          },
+          "formulas": {
+            "items": {
+              "$ref": "#/components/schemas/StudyNoteFormulaSchema"
+            },
+            "type": "array",
+            "title": "Formulas"
+          },
+          "examples": {
+            "items": {
+              "$ref": "#/components/schemas/StudyNoteExampleSchema"
+            },
+            "type": "array",
+            "title": "Examples"
+          },
+          "comparisons": {
+            "items": {
+              "$ref": "#/components/schemas/StudyNoteComparisonSchema"
+            },
+            "type": "array",
+            "title": "Comparisons"
+          },
+          "advantagesDisadvantages": {
+            "items": {
+              "$ref": "#/components/schemas/StudyNoteProsConsSchema"
+            },
+            "type": "array",
+            "title": "Advantagesdisadvantages"
+          },
+          "keyFacts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Keyfacts"
+          },
+          "examPoints": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Exampoints"
+          },
+          "revisionPoints": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Revisionpoints"
+          },
+          "sourceReferences": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sourcereferences"
+          },
+          "highlights": {
+            "items": {
+              "$ref": "#/components/schemas/StudyNoteHighlightSchema"
+            },
+            "type": "array",
+            "title": "Highlights"
+          },
+          "annotations": {
+            "items": {
+              "$ref": "#/components/schemas/StudyNoteAnnotationSchema"
+            },
+            "type": "array",
+            "title": "Annotations"
+          },
+          "customMarkdown": {
+            "type": "string",
+            "title": "Custommarkdown",
+            "default": ""
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat"
+          },
+          "updatedAt": {
+            "type": "string",
+            "title": "Updatedat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "lectureId",
+          "lectureTitle",
+          "subject",
+          "title",
+          "summaryMode",
+          "explanationLevel",
+          "summaryText",
+          "createdAt",
+          "updatedAt"
+        ],
+        "title": "StudyNoteResponse"
+      },
+      "StudyNoteSectionSchema": {
+        "properties": {
+          "heading": {
+            "type": "string",
+            "title": "Heading"
+          },
+          "subheading": {
+            "type": "string",
+            "title": "Subheading",
+            "default": ""
+          },
+          "explanation": {
+            "type": "string",
+            "title": "Explanation"
+          },
+          "sourceRef": {
+            "type": "string",
+            "title": "Sourceref",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "heading",
+          "explanation"
+        ],
+        "title": "StudyNoteSectionSchema"
+      },
       "SubjectCreate": {
         "properties": {
           "name": {
@@ -4467,6 +5367,70 @@
         ],
         "title": "SubmitQuizResponse"
       },
+      "SummarizeLectureRequest": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "quick",
+              "detailed",
+              "topic",
+              "chapter",
+              "exam",
+              "revision"
+            ],
+            "title": "Mode",
+            "default": "detailed"
+          },
+          "explanationLevel": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "Beginner",
+                  "Intermediate",
+                  "Advanced",
+                  "University"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explanationlevel"
+          },
+          "regenerate": {
+            "type": "boolean",
+            "title": "Regenerate",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "SummarizeLectureRequest"
+      },
+      "SummarySectionSchema": {
+        "properties": {
+          "heading": {
+            "type": "string",
+            "title": "Heading"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "sourceRef": {
+            "type": "string",
+            "title": "Sourceref",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "heading",
+          "content"
+        ],
+        "title": "SummarySectionSchema"
+      },
       "TagCreate": {
         "properties": {
           "name": {
@@ -4579,6 +5543,29 @@
               }
             ],
             "title": "Lectureid"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "lecture",
+              "general"
+            ],
+            "title": "Mode",
+            "default": "lecture"
+          },
+          "responseStyle": {
+            "type": "string",
+            "enum": [
+              "explanation",
+              "step_by_step",
+              "example",
+              "comparison",
+              "exam",
+              "formula",
+              "practice"
+            ],
+            "title": "Responsestyle",
+            "default": "explanation"
           }
         },
         "type": "object",
@@ -4599,6 +5586,29 @@
             },
             "type": "array",
             "title": "Citations"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "lecture",
+              "general"
+            ],
+            "title": "Mode",
+            "default": "lecture"
+          },
+          "responseStyle": {
+            "type": "string",
+            "enum": [
+              "explanation",
+              "step_by_step",
+              "example",
+              "comparison",
+              "exam",
+              "formula",
+              "practice"
+            ],
+            "title": "Responsestyle",
+            "default": "explanation"
           }
         },
         "type": "object",
@@ -4652,6 +5662,29 @@
           "timestamp": {
             "type": "string",
             "title": "Timestamp"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "lecture",
+              "general"
+            ],
+            "title": "Mode",
+            "default": "lecture"
+          },
+          "responseStyle": {
+            "type": "string",
+            "enum": [
+              "explanation",
+              "step_by_step",
+              "example",
+              "comparison",
+              "exam",
+              "formula",
+              "practice"
+            ],
+            "title": "Responsestyle",
+            "default": "explanation"
           },
           "citations": {
             "items": {
@@ -4797,6 +5830,271 @@
         },
         "type": "object",
         "title": "UpdateLectureRequest"
+      },
+      "UpdateStudyNoteRequest": {
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "summaryMode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "quick",
+                  "detailed",
+                  "topic",
+                  "chapter",
+                  "exam",
+                  "revision"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summarymode"
+          },
+          "explanationLevel": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "Beginner",
+                  "Intermediate",
+                  "Advanced",
+                  "University"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explanationlevel"
+          },
+          "summaryText": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summarytext"
+          },
+          "sections": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sections"
+          },
+          "definitions": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definitions"
+          },
+          "importantConcepts": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Importantconcepts"
+          },
+          "formulas": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Formulas"
+          },
+          "examples": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Examples"
+          },
+          "comparisons": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comparisons"
+          },
+          "advantagesDisadvantages": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Advantagesdisadvantages"
+          },
+          "keyFacts": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keyfacts"
+          },
+          "examPoints": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exampoints"
+          },
+          "revisionPoints": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revisionpoints"
+          },
+          "sourceReferences": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sourcereferences"
+          },
+          "highlights": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/StudyNoteHighlightSchema"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Highlights"
+          },
+          "annotations": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/StudyNoteAnnotationSchema"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Annotations"
+          },
+          "customMarkdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custommarkdown"
+          }
+        },
+        "type": "object",
+        "title": "UpdateStudyNoteRequest"
       },
       "UploadLectureResponse": {
         "properties": {

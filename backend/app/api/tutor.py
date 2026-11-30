@@ -72,6 +72,8 @@ def ask_tutor(
         question=payload.question.strip(),
         document_id=doc_id,
         explanation_level=current_user.preferred_explanation_level,
+        mode=payload.mode,
+        response_style=payload.response_style,
         gemini_client=gemini_client,
     )
 
@@ -80,6 +82,8 @@ def ask_tutor(
             user_id=current_user.id,
             document_id=doc_id,
             role="user",
+            mode=payload.mode,
+            response_style=payload.response_style,
             content=payload.question.strip(),
             citations=[],
         )
@@ -89,6 +93,8 @@ def ask_tutor(
             user_id=current_user.id,
             document_id=doc_id,
             role="assistant",
+            mode=payload.mode,
+            response_style=payload.response_style,
             content=answer,
             citations=citations,
         )
@@ -107,6 +113,8 @@ def ask_tutor(
     return TutorAskResponse(
         answer=answer,
         citations=[TutorCitationSchema(**c) for c in citations],
+        mode=payload.mode,
+        responseStyle=payload.response_style,
     )
 
 
@@ -130,6 +138,8 @@ def get_tutor_history(
             role="user" if m.role == "user" else "assistant",
             content=m.content,
             timestamp=format_uploaded_at(m.created_at),
+            mode="general" if getattr(m, "mode", "lecture") == "general" else "lecture",
+            responseStyle=getattr(m, "response_style", "explanation") or "explanation",  # type: ignore[arg-type]
             citations=[TutorCitationSchema(**c) for c in (m.citations or [])],
         )
         for m in messages

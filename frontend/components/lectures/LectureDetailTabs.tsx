@@ -7,7 +7,10 @@ import {
   ClipboardCheck,
   Copy,
   Layers,
+  Loader2,
   MessageCircle,
+  NotebookPen,
+  RefreshCw,
   Search,
 } from "lucide-react";
 import ConceptMap from "@/components/lectures/ConceptMap";
@@ -22,7 +25,34 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import type { Flashcard, Lecture } from "@/types/study";
+import { extractApiErrorMessage } from "@/lib/api-client";
+import {
+  generateStudyNote,
+  summarizeLecture,
+} from "@/lib/services/study-service";
+import type {
+  ExplanationLevel,
+  Flashcard,
+  Lecture,
+  LectureSummaryVariant,
+  SummaryMode,
+} from "@/types/study";
+
+const SUMMARY_MODES: { value: SummaryMode; label: string }[] = [
+  { value: "quick", label: "Quick" },
+  { value: "detailed", label: "Detailed" },
+  { value: "topic", label: "Topic-wise" },
+  { value: "chapter", label: "Chapter-wise" },
+  { value: "exam", label: "Exam-oriented" },
+  { value: "revision", label: "Revision" },
+];
+
+const EXPLANATION_LEVELS: ExplanationLevel[] = [
+  "Beginner",
+  "Intermediate",
+  "Advanced",
+  "University",
+];
 
 export interface LectureDetailTabsProps {
   lecture: Lecture;
@@ -36,6 +66,17 @@ export default function LectureDetailTabs({
   const [copied, setCopied] = useState(false);
   const [segmentQuery, setSegmentQuery] = useState("");
   const [flippedIds, setFlippedIds] = useState<Record<string, boolean>>({});
+  const [summaryMode, setSummaryMode] = useState<SummaryMode>("detailed");
+  const [explanationLevel, setExplanationLevel] =
+    useState<ExplanationLevel>("Intermediate");
+  const [activeVariant, setActiveVariant] =
+    useState<LectureSummaryVariant | null>(
+      lecture.summaryVariants?.detailed ?? null
+    );
+  const [summarizing, setSummarizing] = useState(false);
+  const [creatingNote, setCreatingNote] = useState(false);
+  const [summaryError, setSummaryError] = useState("");
+  const [createdNoteMessage, setCreatedNoteMessage] = useState("");
 
   const filteredSegments = useMemo(() => {
     const normalized = segmentQuery.trim().toLowerCase();
@@ -72,6 +113,53 @@ export default function LectureDetailTabs({
     setFlippedIds((prev) => ({ ...prev, [cardId]: !prev[cardId] }));
   }
 
+  async function handleGenerateSummaryMode(
+    targetMode: SummaryMode = summaryMode,
+    targetLevel: ExplanationLevel = explanationLevel,
+    regenerate = false
+  ) {
+    setSummaryMode(targetMode);
+    setExplanationLevel(targetLevel);
+    setSummarizing(true);
+    setSummaryError("");
+    try {
+      const variant = await summarizeLecture(lecture.id, {
+        mode: targetMode,
+        explanationLevel: targetLevel,
+        regenerate,
+      });
+      setActiveVariant(variant);
+    } catch (err) {
+      setSummaryError(extractApiErrorMessage(err).message);
+    } finally {
+      setSummarizing(false);
+    }
+  }
+
+  async function handleCreateStructuredNote() {
+    setCreatingNote(true);
+    setSummaryError("");
+    setCreatedNoteMessage("");
+    try {
+      const created = await generateStudyNote({
+        lectureId: lecture.id,
+        summaryMode,
+        explanationLevel,
+      });
+      setCreatedNoteMessage(`Saved "${created.title}" to AI Study Notes.`);
+    } catch (err) {
+      setSummaryError(extractApiErrorMessage(err).message);
+    } finally {
+      setCreatingNote(false);
+    }
+  }
+
+  const displayedSummary = activeVariant?.summary || lecture.summary;
+  const displayedTakeaways =
+    activeVariant?.keyTakeaways && activeVariant.keyTakeaways.length > 0
+      ? activeVariant.keyTakeaways
+      : lecture.keyTakeaways;
+
   return (
     <Tabs defaultValue="summary" className="space-y-4">
       <TabsList className="h-auto flex-wrap justify-start gap-1 bg-muted p-1">
@@ -91,29 +179,152 @@ export default function LectureDetailTabs({
 
       <TabsContent value="summary" className="space-y-5">
         <Card className="rounded-2xl py-5 shadow-sm">
-          <CardHeader className="flex flex-row items-start justify-between gap-4 px-5">
+          <CardHeader className="flex flex-col gap-3 px-5 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <CardTitle className="text-lg font-semibold">
-                AI Executive Summary
+                AI Multi-Mode Summary
               </CardTitle>
               <CardDescription className="mt-1">
-                Synthesized overview from your uploaded material.
+                Switch summary perspective or explanation depth grounded in source slides and transcripts.
               </CardDescription>
             </div>
 
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={copySummary}
-            >
-              {copied ? <Check size={14} /> : <Copy size={14} />}
-              {copied ? "Copied" : "Copy"}
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={creatingNote || lecture.status !== "ready"}
+                onClick={() => void handleCreateStructuredNote()}
+              >
+                {creatingNote ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <NotebookPen size={14} />
+                )}
+                Generate Study Note
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={summarizing || lecture.status !== "ready"}
+                onClick={() =>
+                  void handleGenerateSummaryMode(summaryMode, explanationLevel, true)
+                }
+              >
+                <RefreshCw
+                  size={14}
+                  className={summarizing ? "animate-spin" : ""}
+                />
+                Regenerate
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={copySummary}
+              >
+                {copied ? <Check size={14} /> : <Copy size={14} />}
+                {copied ? "Copied" : "Copy"}
+              </Button>
+            </div>
           </CardHeader>
 
           <CardContent className="space-y-5 px-5">
-            <p className="leading-7 text-foreground/90">{lecture.summary}</p>
+            <div className="flex flex-col gap-3 rounded-xl border border-border bg-muted/30 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap gap-1.5">
+                {SUMMARY_MODES.map((m) => (
+                  <Button
+                    key={m.value}
+                    type="button"
+                    size="xs"
+                    variant={summaryMode === m.value ? "default" : "outline"}
+                    disabled={summarizing || lecture.status !== "ready"}
+                    onClick={() =>
+                      void handleGenerateSummaryMode(m.value, explanationLevel, false)
+                    }
+                  >
+                    {m.label}
+                  </Button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <label
+                  htmlFor="summary-level"
+                  className="text-xs font-medium text-muted-foreground"
+                >
+                  Level
+                </label>
+                <select
+                  id="summary-level"
+                  value={explanationLevel}
+                  disabled={summarizing || lecture.status !== "ready"}
+                  onChange={(e) => {
+                    const nextLevel = e.target.value as ExplanationLevel;
+                    void handleGenerateSummaryMode(summaryMode, nextLevel, false);
+                  }}
+                  className="h-8 rounded-lg border border-input bg-background px-2.5 text-xs text-foreground"
+                >
+                  {EXPLANATION_LEVELS.map((lvl) => (
+                    <option key={lvl} value={lvl}>
+                      {lvl}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {summaryError && (
+              <p
+                role="alert"
+                className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+              >
+                {summaryError}
+              </p>
+            )}
+
+            {createdNoteMessage && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-primary/25 bg-primary/5 px-3 py-2 text-xs text-foreground">
+                <span>{createdNoteMessage}</span>
+                <Link href="/notes" className="font-semibold text-primary hover:underline">
+                  Open Notes
+                </Link>
+              </div>
+            )}
+
+            <p className="leading-7 text-foreground/90">{displayedSummary}</p>
+
+            {activeVariant?.sections && activeVariant.sections.length > 0 && (
+              <div className="space-y-2.5">
+                <h3 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                  Structured Breakdown
+                </h3>
+                <div className="grid gap-3 md:grid-cols-2">
+                  {activeVariant.sections.map((sec, idx) => (
+                    <div
+                      key={`${sec.heading}-${idx}`}
+                      className="rounded-xl border border-border bg-muted/20 p-3.5 text-sm"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="font-semibold text-foreground">
+                          {sec.heading}
+                        </p>
+                        {sec.sourceRef && (
+                          <Badge variant="outline" className="text-[11px]">
+                            {sec.sourceRef}
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="mt-1.5 text-xs leading-5 text-muted-foreground">
+                        {sec.content}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div>
               <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
@@ -121,7 +332,7 @@ export default function LectureDetailTabs({
               </h3>
 
               <ul className="space-y-2.5">
-                {lecture.keyTakeaways.map((takeaway, index) => (
+                {displayedTakeaways.map((takeaway, index) => (
                   <li
                     key={`${index}-${takeaway}`}
                     className="flex items-start gap-3 rounded-xl border border-border bg-muted/30 p-3.5 text-sm leading-6 text-foreground"
