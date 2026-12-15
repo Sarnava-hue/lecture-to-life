@@ -1,15 +1,17 @@
-import re
 from collections import defaultdict
-from typing import Annotated
+from datetime import datetime, timedelta, timezone
+from typing import Annotated, Literal
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, load_only, selectinload
 
 from app.core.dependencies import get_current_user
+from app.core.rate_limit import enforce_study_budget
 from app.db.dependencies import get_db
 from app.models.document import Document
-from app.models.quiz import Quiz, QuizAttempt, QuizQuestion
+from app.models.quiz import Quiz, QuizAttempt, QuizQuestion, QuizRun
 from app.models.tutor import StudyActivityLog
 from app.models.user import User
 from app.schemas.document import format_uploaded_at
@@ -18,6 +20,7 @@ from app.schemas.study import (
     QuizAttemptHistoryItem,
     QuizCheckQuestionRequest,
     QuizDifficulty,
+    QuizDraft,
     QuizQuestionResponse,
     QuizQuestionResultSchema,
     QuizQuestionType,
@@ -25,6 +28,7 @@ from app.schemas.study import (
     SubmitQuizRequest,
     SubmitQuizResponse,
 )
+from app.services.assessment import matches_answer, validate_items
 from app.services.gemini_service import generate_custom_quiz
 
 router = APIRouter(
@@ -66,24 +70,7 @@ def _evaluate_question_answer(
     if options and qtype in {"mcq", "true_false", "numerical"}:
         is_correct = selected_index is not None and selected_index == question.correct_index
     else:
-        submitted = (answer_text or "").strip().lower()
-        canonical_low = (canonical_text or "").strip().lower()
-        if not submitted or not canonical_low:
-            is_correct = False
-        elif canonical_low in submitted or submitted in canonical_low:
-            is_correct = True
-        else:
-            ref_tokens = {
-                w
-                for w in re.findall(r"[a-z0-9]{3,}", canonical_low)
-                if w not in {"the", "and", "for", "that", "with", "this"}
-            }
-            sub_tokens = set(re.findall(r"[a-z0-9]{3,}", submitted))
-            if ref_tokens:
-                overlap_ratio = len(ref_tokens & sub_tokens) / len(ref_tokens)
-                is_correct = overlap_ratio >= 0.4
-            else:
-                is_correct = submitted == canonical_low
+        is_correct = matches_answer(qtype, answer_text or "", canonical_text)
 
     return QuizQuestionResultSchema(
         questionId=str(question.id),
@@ -143,19 +130,21 @@ def _to_quiz_response(
 def list_quizzes(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=200),
     lecture_id: int | None = Query(default=None, ge=1),
 ):
     """List practice & exam quizzes owned by the authenticated user."""
     stmt = (
         select(Quiz, Document)
         .join(Document, Quiz.document_id == Document.id)
-        .options(selectinload(Quiz.questions))
-        .where(Quiz.user_id == current_user.id)
+        .options(selectinload(Quiz.questions), load_only(Document.id, Document.subject, Document.title, Document.filename))
+        .where(Quiz.user_id == current_user.id, Document.is_archived.is_(False))
     )
     if lecture_id is not None:
         stmt = stmt.where(Quiz.document_id == lecture_id)
 
-    stmt = stmt.order_by(Quiz.created_at.desc(), Quiz.id.desc())
+    stmt = stmt.order_by(Quiz.created_at.desc(), Quiz.id.desc()).offset(offset).limit(limit)
     rows = db.execute(stmt).all()
     quiz_ids = [quiz.id for quiz, _doc in rows]
     scores_by_quiz: dict[int, list[int]] = defaultdict(list)
@@ -197,6 +186,7 @@ def list_quiz_attempts(
     return [
         QuizAttemptHistoryItem(
             id=str(attempt.id),
+            missed=[row for row in attempt.question_results if row.get('isCorrect') is False],
             quizId=str(quiz.id),
             quizTitle=quiz.title,
             lectureId=str(doc.id),
@@ -245,7 +235,10 @@ def generate_custom_quiz_endpoint(
             detail="Lecture not found.",
         )
 
-    gemini_client = getattr(request.app.state, "gemini_client", None)
+    if doc.status != "ready":
+        raise HTTPException(409, "Finish extraction before generating a quiz.")
+    enforce_study_budget(request, current_user.id)
+    gemini_client = False if current_user.local_only else getattr(request.app.state, "gemini_client", None)
     generated = generate_custom_quiz(
         title=doc.title or doc.filename,
         subject=doc.subject or "General",
@@ -258,6 +251,11 @@ def generate_custom_quiz_endpoint(
         client=gemini_client,
     )
 
+    candidates = [item for item in generated.get("questions", [])
+                  if item.get("question_type", "mcq") in (payload.question_types or ["mcq"])]
+    generated["questions"] = validate_items(candidates[:payload.question_count], {
+        seg["reference"] for seg in (doc.segments or []) if seg.get("reference")
+    })
     if not generated.get("questions"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -286,11 +284,7 @@ def generate_custom_quiz_endpoint(
 
     for q_idx, q in enumerate(generated["questions"]):
         options = list(q.get("options") or [])
-        safe_correct = (
-            min(max(0, int(q.get("correct_index", 0))), len(options) - 1)
-            if options
-            else 0
-        )
+        safe_correct = int(q.get("correct_index", 0)) if options else 0
         db.add(
             QuizQuestion(
                 quiz_id=quiz.id,
@@ -333,6 +327,10 @@ def check_quiz_question(
             detail="Quiz not found.",
         )
 
+    if db.scalar(select(QuizRun.id).where(
+        QuizRun.quiz_id == quiz.id, QuizRun.mode == "exam", QuizRun.attempt_id.is_(None)
+    )):
+        raise HTTPException(409, "Finish your exam before reviewing answers.")
     question = next(
         (q for q in quiz.questions if str(q.id) == payload.question_id),
         None,
@@ -348,6 +346,60 @@ def check_quiz_question(
         selected_index=payload.selected_index,
         answer_text=payload.answer_text,
     )
+
+
+def _utc(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+@router.post("/{quiz_id}/runs")
+def begin_quiz(
+    quiz_id: int,
+    mode: Literal["exam", "practice"],
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    quiz = db.scalar(select(Quiz).where(Quiz.id == quiz_id, Quiz.user_id == current_user.id)
+                     .with_for_update())
+    if not quiz:
+        raise HTTPException(404, "Quiz not found.")
+    run = db.scalar(select(QuizRun).where(
+        QuizRun.quiz_id == quiz.id, QuizRun.attempt_id.is_(None),
+    ).with_for_update())
+    now = datetime.now(timezone.utc)
+    if not run:
+        run = QuizRun(id=str(uuid4()), quiz_id=quiz.id, started_at=now, mode=mode,
+                      deadline=now + timedelta(seconds=quiz.time_limit_seconds)
+                      if quiz.time_limit_seconds else None)
+        db.add(run)
+        db.flush()
+    result = {"runId": run.id, "mode": run.mode, "deadline": run.deadline,
+              "elapsedSeconds": max(0, int((now - _utc(run.started_at)).total_seconds())),
+              **run.draft}
+    db.commit()
+    return result
+
+
+@router.patch("/{quiz_id}/runs/{run_id}")
+def save_quiz(
+    quiz_id: int,
+    run_id: str,
+    payload: QuizDraft,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    run = db.scalar(select(QuizRun).join(Quiz).where(
+        Quiz.user_id == current_user.id, QuizRun.quiz_id == quiz_id, QuizRun.id == run_id,
+    ).with_for_update(of=QuizRun))
+    if not run:
+        raise HTTPException(404, "Attempt not found.")
+    if run.attempt_id or (run.deadline and datetime.now(timezone.utc) >= _utc(run.deadline)):
+        raise HTTPException(409, "Attempt closed. Only saved answers can count.")
+    if payload.version != run.draft.get("version", 0):
+        raise HTTPException(409, "A newer draft exists. Reload to resume it.")
+    run.draft = {**payload.model_dump(by_alias=True), "version": payload.version + 1}
+    db.commit()
+    return {"version": payload.version + 1}
 
 
 @router.post("/{quiz_id}/attempt", response_model=SubmitQuizResponse)
@@ -369,6 +421,30 @@ def submit_quiz_attempt(
             detail="Quiz not found.",
         )
 
+    run = None
+    if payload.run_id:
+        run = db.scalar(select(QuizRun).where(
+            QuizRun.quiz_id == quiz_id, QuizRun.id == payload.run_id).with_for_update())
+        if not run:
+            raise HTTPException(404, "Attempt not found.")
+        if run.attempt_id:
+            saved = db.get(QuizAttempt, run.attempt_id)
+            return SubmitQuizResponse(
+                attemptId=str(saved.id), quizId=str(quiz.id), scorePercent=saved.score_percent,
+                correctCount=saved.correct_count, totalQuestions=saved.total_questions,
+                weakTopics=saved.weak_topics, results=saved.question_results,
+            )
+        now = datetime.now(timezone.utc)
+        if run.deadline and now >= _utc(run.deadline):
+            now = _utc(run.deadline)
+            payload.answers = run.draft.get("answers", {})
+            payload.text_answers = run.draft.get("textAnswers", {})
+        payload.elapsed_seconds = max(0, int((now - _utc(run.started_at)).total_seconds()))
+        payload.mode = run.mode
+    elif quiz.time_limit_seconds or payload.mode == "exam" or db.scalar(
+        select(QuizRun.id).where(QuizRun.quiz_id == quiz_id, QuizRun.attempt_id.is_(None))
+    ):
+        raise HTTPException(409, "Start or resume the quiz before submitting.")
     results: list[QuizQuestionResultSchema] = []
     correct_count = 0
     weak_topics: list[str] = []
@@ -415,12 +491,16 @@ def submit_quiz_attempt(
         question_results=[r.model_dump(by_alias=True) for r in results],
     )
     db.add(attempt)
+    if run:
+        db.flush()
+        run.attempt_id = attempt.id
+        run.draft = {}
     db.add(
         StudyActivityLog(
             user_id=current_user.id,
             document_id=quiz.document_id,
             activity_type="quiz_attempt",
-            duration_seconds=max(60, payload.elapsed_seconds),
+            duration_seconds=0 if run else min(10800, payload.elapsed_seconds),
             cards_count=0,
         )
     )

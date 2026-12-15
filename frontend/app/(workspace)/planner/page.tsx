@@ -46,7 +46,8 @@ import type { Lecture, StudyPlanTask } from "@/types/study";
 const emptySubscribe = () => () => {};
 
 function getTodayIsoDate(): string {
-  return new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 }
 
 export default function PlannerPage() {
@@ -126,7 +127,7 @@ export default function PlannerPage() {
         durationMinutes: newMinutes,
         priority: newPriority,
       });
-      setTasks((prev) => [...prev, created]);
+      setTasks((prev) => [...prev, created].sort((a,b)=>a.scheduledDate.localeCompare(b.scheduledDate)));
       setNewTitle("");
     } catch (err) {
       setError(extractApiErrorMessage(err).message);
@@ -144,7 +145,7 @@ export default function PlannerPage() {
     try {
       const added = await autoScheduleStudyPlan();
       if (added.length > 0) {
-        setTasks((prev) => [...prev, ...added]);
+        setTasks((prev) => [...prev, ...added].sort((a,b)=>a.scheduledDate.localeCompare(b.scheduledDate)));
       }
     } catch (err) {
       setError(extractApiErrorMessage(err).message);
@@ -166,6 +167,13 @@ export default function PlannerPage() {
     } catch (err) {
       setError(extractApiErrorMessage(err).message);
     }
+  }
+
+  async function reschedule(task: StudyPlanTask, changes: {scheduledDate?: string; status?: "pending" | "skipped"}) {
+    try {
+      const updated = await updatePlannerTask(task.id, changes);
+      setTasks(list => list.map(t => t.id === task.id ? updated : t).sort((a,b) => a.scheduledDate.localeCompare(b.scheduledDate)));
+    } catch (err) { setError(extractApiErrorMessage(err).message); }
   }
 
   async function handleDeleteTask(taskId: string) {
@@ -207,7 +215,7 @@ export default function PlannerPage() {
             Auto-Schedule Smart Plan
           </Button>
           <Button
-            render={<Link href="/flashcards" />}
+            render={<Link href="/flashcards?due=1" />}
             nativeButton={false}
             className="h-10 rounded-xl px-4 text-sm font-semibold"
           >
@@ -257,7 +265,7 @@ export default function PlannerPage() {
                 <div>
                   <p className="text-xs text-muted-foreground">Active Streak</p>
                   <p className="text-2xl font-bold text-foreground">
-                    {dashboard?.streakDays ?? 0} days
+                    {dashboard?.streakDays ?? 0} {dashboard?.streakDays === 1 ? "day" : "days"}
                   </p>
                 </div>
               </CardContent>
@@ -423,7 +431,11 @@ export default function PlannerPage() {
                                 {task.priority}
                               </Badge>
                               <span>
-                                {task.scheduledDate} · {task.durationMinutes} min
+                                <input aria-label={`Reschedule ${task.title}`} type="date" className="rounded border bg-background p-1" value={task.scheduledDate}
+                                  onChange={event => { if (event.target.value) void reschedule(task, {scheduledDate: event.target.value}); }} /> · {task.durationMinutes} min
+                                {task.status !== "completed" && <button className="ml-3 underline" onClick={() => reschedule(task, {status: task.status === "skipped" ? "pending" : "skipped"})}>
+                                  {task.status === "skipped" ? "Skipped · restore" : "Skip"}
+                                </button>}
                               </span>
                             </div>
                           </div>
@@ -432,12 +444,12 @@ export default function PlannerPage() {
                         <div className="flex items-center gap-1.5">
                           {task.lectureId && (
                             <Button
-                              render={<Link href={`/lectures/${task.lectureId}`} />}
+                              render={<Link href={task.taskType === "quiz" ? `/quizzes?lectureId=${task.lectureId}` : task.taskType === "flashcards" ? `/flashcards?lectureId=${task.lectureId}&due=1` : `/lectures/${task.lectureId}`} />}
                               nativeButton={false}
                               size="xs"
                               variant="outline"
                             >
-                              Open Lecture
+                              {task.taskType === 'quiz' ? 'Start quiz' : task.taskType === 'flashcards' ? 'Review cards' : 'Open Lecture'}
                             </Button>
                           )}
                           <Button
@@ -543,7 +555,7 @@ export default function PlannerPage() {
                         <p className="font-semibold text-foreground">
                           {area.topic}
                         </p>
-                        <p className="text-muted-foreground">{area.reason}</p>
+                        <p className="text-foreground">{area.reason}</p>
                       </Link>
                     ))}
                   </div>
@@ -567,7 +579,7 @@ export default function PlannerPage() {
                             {subj.mastery}%
                           </span>
                         </div>
-                        <Progress value={subj.mastery} />
+                        <Progress aria-label={subj.subject + " mastery"} value={subj.mastery} />
                       </div>
                     ))
                 )}

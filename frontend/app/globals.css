@@ -60,7 +60,7 @@
   --secondary: oklch(0.962 0.018 272.314);
   --secondary-foreground: oklch(0.457 0.24 277.023);
   --muted: oklch(0.968 0.007 247.896);
-  --muted-foreground: oklch(0.554 0.046 257.417);
+  --muted-foreground: oklch(0.48 0.046 257.417);
   --accent: oklch(0.962 0.018 272.314);
   --accent-foreground: oklch(0.457 0.24 277.023);
   --destructive: oklch(0.577 0.245 27.325);
@@ -146,4 +146,31 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+[id^="source-"][aria-current], [id^="source-"]:target { outline: 3px solid var(--primary); scroll-margin-top: 6rem; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; animation-iteration-count: 1 !important; }
+}
+
+:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+main :where(p, h1, h2, h3, h4, blockquote) { overflow-wrap: anywhere; }
+main :where(pre, table) { max-width: 100%; overflow-x: auto; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+}
+
+.study-text { line-height: 1.75; overflow-wrap: anywhere; }
+.study-text :where(p, pre, ol, ul, table, blockquote) { margin: .65rem 0; }
+.study-text :where(h1,h2,h3,h4) { font-weight: 650; margin-top: .85rem; }
+.study-text :where(ul,ol) { padding-left: 1.5rem; list-style: revert; }
+.study-text pre { padding: .8rem 1rem; border-radius: .6rem; background: var(--muted); }
+.study-text :where(td,th) { border: 1px solid var(--border); padding: .35rem .7rem; }
+.study-text blockquote { border-left: .2rem solid var(--primary); padding-left: .8rem; }
+.study-text .katex-display { overflow-x: auto; padding: .4rem 0; }
+.study-text .katex { overflow-wrap: normal; }
+@media print {
+  nav, aside, header, button, [role="tablist"] { display: none !important; }
+  main { width: 100% !important; padding: 0 !important; }
+  .study-text { max-width: none; }
+  .study-text :where(pre,table) { break-inside: avoid; white-space: pre-wrap; }
 }

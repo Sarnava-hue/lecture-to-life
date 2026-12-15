@@ -1,5 +1,7 @@
 "use client";
 
+import SampleLesson from "@/components/lectures/SampleLesson";
+
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
@@ -166,6 +168,13 @@ export default function DashboardPage() {
         </div>
       )}
 
+      {dashboard?.totalLectures === 0 && <SampleLesson />}
+      {dashboard?.upcomingRevisions?.[0] && <Link href={dashboard.upcomingRevisions[0].href}
+        className="block rounded-xl bg-primary p-5 text-primary-foreground">
+        <span className="text-xs uppercase tracking-wider">Study next</span>
+        <h2 className="text-xl font-semibold">{dashboard.upcomingRevisions[0].lectureTitle} →</h2>
+        <p>{dashboard.upcomingRevisions[0].reason}</p>
+      </Link>}
       <section>
         <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
           <div>
@@ -284,7 +293,7 @@ export default function DashboardPage() {
                     {dashboard.cardsReviewedToday ?? 0} / {dashboard.dailyCardsGoal ?? 20} cards
                   </span>
                 </div>
-                <Progress
+                <Progress aria-label="Daily flashcard goal"
                   value={Math.min(
                     100,
                     Math.round(
@@ -305,7 +314,7 @@ export default function DashboardPage() {
                     {dashboard.studyMinutesToday ?? 0} / {dashboard.dailyStudyMinutesGoal ?? 45} min
                   </span>
                 </div>
-                <Progress
+                <Progress aria-label="Daily study time goal"
                   value={Math.min(
                     100,
                     Math.round(
@@ -375,7 +384,7 @@ export default function DashboardPage() {
                       {dashboard.continueLearning.progressPercent}%
                     </span>
                   </div>
-                  <Progress value={dashboard.continueLearning.progressPercent} />
+                  <Progress aria-label="Lecture progress" value={dashboard.continueLearning.progressPercent} />
                 </div>
 
                 <div className="flex flex-wrap gap-2">

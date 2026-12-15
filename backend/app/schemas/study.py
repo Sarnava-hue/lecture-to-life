@@ -23,6 +23,7 @@ SummaryMode = Literal[
 ExplanationLevel = Literal["Beginner", "Intermediate", "Advanced", "University"]
 TutorMode = Literal["lecture", "general"]
 TutorResponseStyle = Literal[
+    "hint",
     "explanation",
     "step_by_step",
     "example",
@@ -52,6 +53,7 @@ class FlashcardResponse(BaseModel):
     is_due: bool = Field(default=True, alias="isDue")
     interval_days: int = Field(default=0, alias="intervalDays")
     repetitions: int = 0
+    intervals: dict[str, str] = Field(default_factory=dict)
     ease_factor: float = Field(default=2.5, alias="easeFactor")
 
     model_config = ConfigDict(populate_by_name=True)
@@ -179,7 +181,15 @@ class GenerateQuizRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
+class QuizDraft(BaseModel):
+    answers: dict[str, int] = Field(default_factory=dict, max_length=100)
+    text_answers: dict[str, str] = Field(default_factory=dict, alias="textAnswers", max_length=100)
+    index: int = Field(default=0, ge=0)
+    version: int = Field(default=0, ge=0)
+
+
 class SubmitQuizRequest(BaseModel):
+    run_id: str | None = Field(default=None, alias="runId")
     quiz_id: str | None = Field(default=None, alias="quizId")
     answers: dict[str, int] = Field(default_factory=dict)
     text_answers: dict[str, str] = Field(
@@ -204,6 +214,7 @@ class SubmitQuizResponse(BaseModel):
 
 
 class QuizAttemptHistoryItem(BaseModel):
+    missed: list[QuizQuestionResultSchema] = Field(default_factory=list)
     id: StrId
     quiz_id: StrId = Field(alias="quizId")
     quiz_title: str = Field(alias="quizTitle")
@@ -220,15 +231,22 @@ class QuizAttemptHistoryItem(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
+def study_level(level: str) -> str:
+    return "University" if level == "University Exam" else level
+
+
 class TutorCitationSchema(BaseModel):
     lecture_id: StrId = Field(alias="lectureId")
     lecture_title: str = Field(alias="lectureTitle")
     reference: str
+    segment_id: str = Field(default="", alias="segmentId")
+    quote: str = ""
 
     model_config = ConfigDict(populate_by_name=True)
 
 
 class TutorAskRequest(BaseModel):
+    thread_id: str = Field(default="default", min_length=1, max_length=64, alias="threadId")
     question: str = Field(..., min_length=1, max_length=2000)
     lecture_id: str | None = Field(default=None, alias="lectureId")
     mode: TutorMode = "lecture"
@@ -251,6 +269,7 @@ class TutorAskResponse(BaseModel):
 
 
 class TutorHistoryMessageResponse(BaseModel):
+    thread_id: str = Field(alias="threadId")
     id: StrId
     role: Literal["user", "assistant"]
     content: str
@@ -276,6 +295,7 @@ class QuizScorePointSchema(BaseModel):
 
 
 class SubjectMasteryPointSchema(BaseModel):
+    observations: int = 0
     subject: str
     mastery: int
     lectures: int
@@ -293,7 +313,15 @@ class WeakAreaSchema(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
+class DelayedRecall(BaseModel):
+    quizzes: int
+    first: int | None
+    later: int | None
+
+
 class ProgressAnalyticsResponse(BaseModel):
+    delayed_recall: DelayedRecall = Field(alias="delayedRecall")
+    total_quiz_attempts: int = Field(alias="totalQuizAttempts")
     weekly_study: list[WeeklyStudyPointSchema] = Field(alias="weeklyStudy")
     quiz_trend: list[QuizScorePointSchema] = Field(alias="quizTrend")
     subject_mastery: list[SubjectMasteryPointSchema] = Field(alias="subjectMastery")

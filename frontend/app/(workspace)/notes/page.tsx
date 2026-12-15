@@ -1,5 +1,7 @@
 "use client";
 
+import StudyText from "@/components/lectures/StudyText";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
@@ -80,7 +82,17 @@ export default function NotesPage() {
   const [genLevel, setGenLevel] = useState<ExplanationLevel>("Intermediate");
   const [generating, setGenerating] = useState(false);
 
-  const [editing, setEditing] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const editing = editingId !== null;
+  useEffect(() => {
+    if (!editing) return;
+    function warn(event: BeforeUnloadEvent) { event.preventDefault(); }
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [editing]);
+  const [draftSections, setDraftSections] = useState<StudyNote["sections"]>([]);
+  const [draftFormulas, setDraftFormulas] = useState<StudyNote["formulas"]>([]);
+  const [draftDefinitions, setDraftDefinitions] = useState<StudyNote["definitions"]>([]);
   const [draftTitle, setDraftTitle] = useState("");
   const [draftSummary, setDraftSummary] = useState("");
   const [draftCustomMarkdown, setDraftCustomMarkdown] = useState("");
@@ -107,9 +119,9 @@ export default function NotesPage() {
         const readyLectures = loadedLectures.filter((l) => l.status === "ready");
         setNotes(loadedNotes);
         setLectures(readyLectures);
-        const preferredNote = urlLectureId
+        const preferredNote = loadedNotes.find(n => n.id === new URLSearchParams(location.search).get("noteId")) ?? (urlLectureId
           ? loadedNotes.find((n) => n.lectureId === urlLectureId) ?? loadedNotes[0]
-          : loadedNotes[0];
+          : loadedNotes[0]);
         setSelectedId(preferredNote?.id || "");
         setGenLectureId(urlLectureId || readyLectures[0]?.id || "");
         setError("");
@@ -157,23 +169,56 @@ export default function NotesPage() {
 
   const activeNote = useMemo(
     () =>
+      editingId ? notes.find(n => n.id === editingId) ?? null :
       filteredNotes.find((n) => n.id === selectedId) ??
       filteredNotes[0] ??
       null,
-    [filteredNotes, selectedId]
+    [editingId, notes, filteredNotes, selectedId]
   );
 
+  const [previousEdit, setPreviousEdit] = useState<StudyNote | null>(null);
+  const [saveNotice, setSaveNotice] = useState("");
+
+  async function undoLastEdit() {
+    if (!activeNote || activeNote.id !== previousEdit?.id || savingEdits || editing) return;
+    setSavingEdits(true);
+    setError("");
+    try {
+      const restored = await updateStudyNote(activeNote.id, {
+        expectedUpdate: activeNote.updatedAt,
+        sections: previousEdit.sections,
+        definitions: previousEdit.definitions,
+        formulas: previousEdit.formulas,
+        title: previousEdit.title,
+        summaryText: previousEdit.summaryText,
+        customMarkdown: previousEdit.customMarkdown,
+      });
+      setNotes(list => list.map(item => item.id === restored.id ? restored : item));
+      setPreviousEdit(null);
+      setSaveNotice("Previous note text restored.");
+    } catch (err) {
+      setError(extractApiErrorMessage(err).message);
+    } finally {
+      setSavingEdits(false);
+    }
+  }
+
   function startEditing(note: StudyNote) {
+    setSaveNotice("");
+    setDraftSections(note.sections);
+    setDraftFormulas(note.formulas);
+    setDraftDefinitions(note.definitions);
     setDraftTitle(note.title);
     setDraftSummary(note.summaryText);
     setDraftCustomMarkdown(note.customMarkdown || "");
-    setEditing(true);
+    setEditingId(note.id);
   }
 
   async function handleGenerateNote() {
     if (!genLectureId || generating) {
       return;
     }
+    if (editing) { setError("Save or cancel your edits before generating another note."); return; }
     setGenerating(true);
     setError("");
     try {
@@ -184,7 +229,7 @@ export default function NotesPage() {
       });
       setNotes((prev) => [created, ...prev]);
       setSelectedId(created.id);
-      setEditing(false);
+      setEditingId(null);
     } catch (err) {
       setError(extractApiErrorMessage(err).message);
     } finally {
@@ -193,21 +238,25 @@ export default function NotesPage() {
   }
 
   async function handleSaveEdits() {
-    if (!activeNote || savingEdits) {
+    if (!activeNote || activeNote.id !== editingId || savingEdits) {
       return;
     }
     setSavingEdits(true);
     setError("");
     try {
-      const updated = await updateStudyNote(activeNote.id, {
+      const updated = await updateStudyNote(editingId, {
+        expectedUpdate: activeNote.updatedAt,
+        sections: draftSections, definitions: draftDefinitions, formulas: draftFormulas,
         title: draftTitle.trim() || activeNote.title,
         summaryText: draftSummary,
         customMarkdown: draftCustomMarkdown,
       });
+      setPreviousEdit(activeNote);
+      setSaveNotice("Changes saved.");
       setNotes((prev) =>
         prev.map((item) => (item.id === updated.id ? updated : item))
       );
-      setEditing(false);
+      setEditingId(null);
     } catch (err) {
       setError(extractApiErrorMessage(err).message);
     } finally {
@@ -234,6 +283,7 @@ export default function NotesPage() {
     const nextHighlights = [...activeNote.highlights, nextItem];
     try {
       const updated = await updateStudyNote(activeNote.id, {
+        expectedUpdate: activeNote.updatedAt,
         highlights: nextHighlights,
       });
       setNotes((prev) =>
@@ -255,6 +305,7 @@ export default function NotesPage() {
     const nextHighlights = activeNote.highlights.filter((h) => h.id !== hlId);
     try {
       const updated = await updateStudyNote(activeNote.id, {
+        expectedUpdate: activeNote.updatedAt,
         highlights: nextHighlights,
       });
       setNotes((prev) =>
@@ -279,6 +330,7 @@ export default function NotesPage() {
     const nextAnnotations = [...activeNote.annotations, nextItem];
     try {
       const updated = await updateStudyNote(activeNote.id, {
+        expectedUpdate: activeNote.updatedAt,
         annotations: nextAnnotations,
       });
       setNotes((prev) =>
@@ -297,6 +349,7 @@ export default function NotesPage() {
     const nextAnnotations = activeNote.annotations.filter((a) => a.id !== annId);
     try {
       const updated = await updateStudyNote(activeNote.id, {
+        expectedUpdate: activeNote.updatedAt,
         annotations: nextAnnotations,
       });
       setNotes((prev) =>
@@ -308,6 +361,7 @@ export default function NotesPage() {
   }
 
   async function handleDeleteNote(note: StudyNote) {
+    if (editing || !window.confirm(`Delete “${note.title}” and its annotations?`)) return;
     setError("");
     const prev = notes;
     setNotes((list) => list.filter((n) => n.id !== note.id));
@@ -339,6 +393,17 @@ export default function NotesPage() {
       "## Summary",
       note.summaryText,
       "",
+      note.customMarkdown || "",
+      ...note.importantConcepts,
+      ...note.examples.map(e => [e.title,e.content,e.sourceRef].filter(Boolean).join("\n")),
+      ...note.comparisons.map(c => [c.title,c.leftLabel,...c.leftPoints,c.rightLabel,...c.rightPoints,c.summary].filter(Boolean).join("\n")),
+      ...note.advantagesDisadvantages.map(c => [c.topic,"Pros",...c.advantages,"Cons",...c.disadvantages].join("\n")),
+      ...note.sourceReferences,
+      ...note.definitions.map(d => `**${d.term}** — ${d.definition}`),
+      ...note.formulas.map(f => `${f.name} — ${f.expression}\n${f.explanation ?? ""}`),
+      ...note.revisionPoints,
+      ...note.annotations.map(a => a.content),
+      ...note.highlights.map(h => h.text),
       "## Key Facts",
       ...note.keyFacts.map((item) => `- ${item}`),
       "",
@@ -356,7 +421,7 @@ export default function NotesPage() {
       setCopiedId(note.id);
       setTimeout(() => setCopiedId(null), 2000);
     } catch {
-      // Ignore clipboard failures in restricted contexts.
+      setError("Could not copy notes. Try downloading the document instead.");
     }
   }
 
@@ -520,8 +585,14 @@ export default function NotesPage() {
                       key={note.id}
                       type="button"
                       onClick={() => {
+                        if (savingEdits || editingId === note.id) return;
+                        if (editing && !window.confirm("Discard your unsaved changes?")) return;
                         setSelectedId(note.id);
-                        setEditing(false);
+                         window.history.replaceState(null, "", "/notes?noteId=" + encodeURIComponent(note.id));
+                        setAnnotationText("");
+                        setHighlightText("");
+                        setHighlightNote("");
+                        setEditingId(null);
                       }}
                       className={`w-full rounded-xl px-3 py-2.5 text-left transition ${
                         active
@@ -535,7 +606,7 @@ export default function NotesPage() {
                       <p
                         className={`mt-0.5 truncate text-xs ${
                           active
-                            ? "text-primary-foreground/80"
+                            ? "text-primary-foreground"
                             : "text-muted-foreground"
                         }`}
                       >
@@ -548,7 +619,7 @@ export default function NotesPage() {
             </CardContent>
           </Card>
 
-          <div className="space-y-5 lg:col-span-3">
+          <div className="min-w-0 space-y-5 lg:col-span-3">
             {activeNote && (
               <Card className="rounded-2xl py-6 shadow-sm">
                 <CardHeader className="flex flex-col gap-3 border-b border-border px-6 pb-5 sm:flex-row sm:items-start sm:justify-between">
@@ -575,18 +646,24 @@ export default function NotesPage() {
                       type="button"
                       variant="outline"
                       size="sm"
+                      disabled={savingEdits}
                       onClick={() =>
-                        editing ? setEditing(false) : startEditing(activeNote)
+                        editing ? setEditingId(null) : startEditing(activeNote)
                       }
                     >
                       <Edit3 size={14} />
                       {editing ? "Cancel Edit" : "Edit Note"}
                     </Button>
+                    {!editing && previousEdit?.id === activeNote.id && (
+                      <Button type="button" size="sm" variant="outline" disabled={savingEdits}
+                        onClick={() => void undoLastEdit()}>Undo last edit</Button>
+                    )}
+                    <span role="status" className="sr-only">{saveNotice}</span>
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      disabled={exportingFmt !== null}
+                      disabled={editing || exportingFmt !== null}
                       onClick={() => void handleExport(activeNote, "pdf")}
                     >
                       <Download size={14} />
@@ -596,7 +673,7 @@ export default function NotesPage() {
                       type="button"
                       variant="outline"
                       size="sm"
-                      disabled={exportingFmt !== null}
+                      disabled={editing || exportingFmt !== null}
                       onClick={() => void handleExport(activeNote, "docx")}
                     >
                       <Download size={14} />
@@ -606,6 +683,7 @@ export default function NotesPage() {
                       type="button"
                       variant="outline"
                       size="sm"
+                      disabled={editing}
                       onClick={() => void copyNotes(activeNote)}
                     >
                       {copiedId === activeNote.id ? (
@@ -620,6 +698,7 @@ export default function NotesPage() {
                       variant="ghost"
                       size="sm"
                       className="text-destructive hover:text-destructive"
+                      disabled={editing}
                       onClick={() => void handleDeleteNote(activeNote)}
                       aria-label={`Delete ${activeNote.title}`}
                     >
@@ -681,12 +760,24 @@ export default function NotesPage() {
                           placeholder="Add your own explanations, formulas, mnemonics, or exam reminders..."
                         />
                       </div>
+                      <details className="space-y-3">
+                        <summary className="cursor-pointer">Edit sections, definitions and formulas</summary>
+                        {draftSections.map((section,i) => <label className="block" key={i}>{section.heading}
+                          <Textarea value={section.explanation} onChange={event => setDraftSections(list => list.map((item,j) => i === j ? {...item, explanation:event.target.value} : item))}/>
+                        </label>)}
+                        {draftDefinitions.map((term,i) => <label className="block" key={i}>{term.term}
+                          <Textarea value={term.definition} onChange={event => setDraftDefinitions(list => list.map((item,j) => i === j ? {...item, definition:event.target.value} : item))}/>
+                        </label>)}
+                        {draftFormulas.map((formula,i) => <label className="block" key={i}>{formula.name}
+                          <Textarea value={formula.expression} onChange={event => setDraftFormulas(list => list.map((item,j) => i === j ? {...item, expression:event.target.value} : item))}/>
+                        </label>)}
+                      </details>
                       <div className="flex justify-end gap-2">
                         <Button
                           type="button"
                           variant="outline"
                           size="sm"
-                          onClick={() => setEditing(false)}
+                          onClick={() => setEditingId(null)}
                         >
                           Cancel
                         </Button>
@@ -706,17 +797,13 @@ export default function NotesPage() {
                       <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
                         Summary
                       </h2>
-                      <p className="mt-2 leading-7 text-foreground/90">
-                        {activeNote.summaryText}
-                      </p>
+                      <StudyText text={activeNote.summaryText} />
                       {activeNote.customMarkdown && (
                         <div className="mt-4 rounded-xl border border-primary/20 bg-primary/5 p-3.5 text-sm leading-6 text-foreground">
                           <p className="mb-1 text-xs font-semibold uppercase text-primary">
                             Personal Notes
                           </p>
-                          <p className="whitespace-pre-line">
-                            {activeNote.customMarkdown}
-                          </p>
+                          <StudyText text={activeNote.customMarkdown} />
                         </div>
                       )}
                     </div>
@@ -779,9 +866,10 @@ export default function NotesPage() {
                             className="rounded-xl border border-border bg-muted/30 p-3.5 text-sm"
                           >
                             <p className="font-semibold text-foreground">{f.name}</p>
-                            <code className="mt-1 block rounded bg-background px-2.5 py-1.5 font-mono text-xs text-primary">
-                              {f.expression}
-                            </code>
+                            <StudyText text={f.expression.includes("$") ? f.expression : "$$\n" + f.expression + "\n$$"} />
+                            <details className="mt-2"><summary className="cursor-pointer">Original notation</summary>
+                              <pre>{f.expression}</pre>
+                            </details>
                             {f.explanation && (
                               <p className="mt-1.5 text-xs text-muted-foreground">
                                 {f.explanation}
@@ -913,13 +1001,13 @@ export default function NotesPage() {
                       </div>
                     )}
 
-                    {activeNote.examPoints.length > 0 && (
+                    {(activeNote.examPoints.length + (activeNote.revisionPoints?.length ?? 0)) > 0 && (
                       <div>
                         <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
                           Exam-Oriented &amp; Revision Points
                         </h2>
                         <ul className="mt-2.5 space-y-2">
-                          {activeNote.examPoints.map((point, index) => (
+                          {[...new Set([...activeNote.examPoints, ...(activeNote.revisionPoints ?? [])])].map((point, index) => (
                             <li
                               key={`${activeNote.id}-ep-${index}`}
                               className="flex items-start gap-2.5 rounded-xl border border-primary/20 bg-primary/5 p-3 text-sm"
@@ -968,9 +1056,7 @@ export default function NotesPage() {
                                 </Button>
                               </div>
                             </div>
-                            <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                              {sec.explanation}
-                            </p>
+                            <StudyText text={sec.explanation} />
                           </div>
                         ))}
                       </div>

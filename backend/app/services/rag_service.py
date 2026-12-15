@@ -1,8 +1,11 @@
 import logging
 import re
+import unicodedata
+from collections import Counter
+from contextlib import nullcontext
 from typing import Any, Literal
 
-from sqlalchemy import select, text
+from sqlalchemy import case, select, text
 from sqlalchemy.orm import Session
 
 from app.models.document import Document
@@ -17,6 +20,7 @@ logger = logging.getLogger(__name__)
 
 _STOPWORDS = frozenset(
     {
+        "the", "how", "why", "can", "for", "and", "are", "was", "did", "you", "its", "our", "his", "has", "had", "will", "please", "lecture", "material", "overview", "summary", "tell", "give", "main", "points", "key", "ideas", "concepts", "topic", "more", "detail", "it", "is", "of", "in", "to", "me", "my", "on", "an", "as", "by", "or", "do",
         "what",
         "when",
         "where",
@@ -41,12 +45,30 @@ _STOPWORDS = frozenset(
 )
 
 
+def _words(value: str) -> list[str]:
+    # Keep vowel signs and other combining marks attached to letters.
+    normalized = "".join(
+        char if char.isalnum() or unicodedata.category(char).startswith("M") else " "
+        for char in value.lower()
+    )
+    return [word for word in normalized.split() if len(word) >= 2 and word not in _STOPWORDS]
+
+
 def _tokenize(text_value: str) -> set[str]:
-    return {
-        token
-        for token in re.findall(r"[a-z0-9]{3,}", text_value.lower())
-        if token not in _STOPWORDS
-    }
+    return set(_words(text_value))
+
+
+def _passage(value: str, terms: list[str]) -> str:
+    """Keep the quoted evidence in view even near the end of a long chunk."""
+    if len(value) <= 240 or not terms:
+        return value
+    matches = list(re.finditer("|".join(map(re.escape, terms)), value, re.I))
+    if not matches:
+        return value
+    offsets = [max(0, min(match.start() - 55, len(value) - 240)) for match in matches[:100]]
+    def coverage(start: int) -> int:
+        return len(set(_words(value[start:start + 240])).intersection(terms))
+    return value[max(offsets, key=coverage):]
 
 
 def _bigrams(tokens: list[str]) -> set[str]:
@@ -59,18 +81,8 @@ def pgvector_extension_enabled(db: Session) -> bool:
     if bind is None or bind.dialect.name != "postgresql":
         return False
     try:
-        installed = db.execute(
-            text("SELECT 1 FROM pg_extension WHERE extname = 'vector'")
-        ).scalar()
-        if installed:
-            return True
-        available = db.execute(
-            text("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'")
-        ).scalar()
-        if available:
-            db.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-            db.flush()
-            return True
+        with db.begin_nested():
+            return bool(db.execute(text("SELECT 1 FROM pg_extension WHERE extname = 'vector'")).scalar())
     except Exception as exc:
         logger.debug("pgvector availability check skipped: %s", exc)
     return False
@@ -88,25 +100,29 @@ def _query_pgvector_similarities(
         return {}
     vec_literal = "[" + ",".join(f"{float(v):.8f}" for v in query_embedding) + "]"
     try:
-        rows = db.execute(
-            text(
-                """
-                SELECT id, 1.0 - (CAST(embedding::text AS vector) <=> CAST(:qvec AS vector)) AS sim
-                FROM lecture_chunks
-                WHERE user_id = :user_id
-                  AND embedding IS NOT NULL
-                  AND (:doc_id IS NULL OR document_id = :doc_id)
-                ORDER BY CAST(embedding::text AS vector) <=> CAST(:qvec AS vector)
-                LIMIT :lim
-                """
-            ),
-            {
-                "qvec": vec_literal,
-                "user_id": user_id,
-                "doc_id": document_id,
-                "lim": limit,
-            },
-        ).all()
+        with db.begin_nested() if isinstance(db, Session) else nullcontext():
+            rows = db.execute(
+                text(
+                    """
+                    SELECT c.id, 1.0 - (CAST(c.embedding::text AS vector) <=> CAST(:qvec AS vector)) AS sim
+                    FROM lecture_chunks c JOIN documents d ON d.id = c.document_id
+                    WHERE c.user_id = :user_id AND d.user_id = :user_id
+                      AND d.status = 'ready' AND NOT d.is_archived
+                      AND CASE WHEN jsonb_typeof(c.embedding::jsonb) = 'array'
+                               THEN jsonb_array_length(c.embedding::jsonb) ELSE 0 END = :dimensions
+                      AND (:doc_id IS NULL OR c.document_id = :doc_id)
+                    ORDER BY CAST(c.embedding::text AS vector) <=> CAST(:qvec AS vector)
+                    LIMIT :lim
+                    """
+                ),
+                {
+                    "qvec": vec_literal,
+                    "dimensions": len(query_embedding),
+                    "user_id": user_id,
+                    "doc_id": document_id,
+                    "lim": limit,
+                },
+            ).all()
         return {int(row[0]): max(0.0, float(row[1])) for row in rows if row[1] is not None}
     except Exception as exc:
         logger.debug("pgvector SQL query fell back to Python cosine: %s", exc)
@@ -125,21 +141,24 @@ def retrieve_relevant_chunks(
     stmt = (
         select(LectureChunk, Document.title)
         .join(Document, LectureChunk.document_id == Document.id)
-        .where(LectureChunk.user_id == user_id)
+        .where(LectureChunk.user_id == user_id, Document.user_id == user_id,
+               Document.status == "ready", Document.is_archived.is_(False))
     )
     if document_id is not None:
         stmt = stmt.where(LectureChunk.document_id == document_id)
 
-    rows = db.execute(stmt).all()
-    if not rows:
-        return []
-
     query_tokens = _tokenize(question)
-    ordered_query_words = [
-        t for t in re.findall(r"[a-z0-9]{3,}", question.lower()) if t not in _STOPWORDS
-    ]
+    ordered_query_words = _words(question)
     query_bigrams = _bigrams(ordered_query_words)
 
+    overview = not query_tokens and bool(re.search(r"overview|summari[sz]e|summary|main points|key (?:ideas|concepts)|lecture", question, re.I))
+    if not query_tokens and not overview:
+        return []
+    # Bound the result set before transferring text and embeddings.
+    terms = sorted(query_tokens, key=lambda t: (-len(t), t))[:12]
+    weight = sum((case((LectureChunk.text.ilike(f"%{word}%"), 1), else_=0)
+                  for word in terms), case((LectureChunk.id < 0, 1), else_=0))
+    rows = db.execute(stmt.order_by(weight.desc(), LectureChunk.chunk_index, LectureChunk.id).limit(64)).all()
     has_embeddings = any(chunk.embedding for chunk, _ in rows)
     query_embedding: list[float] | None = None
     pgvec_sims: dict[int, float] = {}
@@ -154,6 +173,10 @@ def retrieve_relevant_chunks(
                 limit=max(top_k * 4, 20),
             )
 
+    if pgvec_sims:
+        missing = pgvec_sims.keys() - {c.id for c, _ in rows}
+        if missing:
+            rows.extend(db.execute(stmt.where(LectureChunk.id.in_(missing))).all())
     scored: list[tuple[float, float, float, LectureChunk, str]] = []
     for chunk, lecture_title in rows:
         combined_text = f"{chunk.label} {chunk.reference} {chunk.text}"
@@ -183,6 +206,8 @@ def retrieve_relevant_chunks(
         else:
             score = 0.80 * overlap + 0.20 * phrase_bonus
 
+        if not overview and overlap == 0 and semantic < 0.65:
+            continue
         scored.append((score, semantic, overlap, chunk, lecture_title))
 
     scored.sort(key=lambda item: (item[0], -item[3].chunk_index), reverse=True)
@@ -198,10 +223,11 @@ def retrieve_relevant_chunks(
     return [
         {
             "chunkId": chunk.id,
+            "segmentId": chunk.segment_id,
             "lectureId": str(chunk.document_id),
             "lectureTitle": lecture_title or "Lecture",
             "reference": chunk.reference or chunk.label or f"Chunk {chunk.chunk_index + 1}",
-            "text": chunk.text,
+            "text": _passage(chunk.text, terms),
             "score": round(score, 4),
         }
         for score, _sem, _lex, chunk, lecture_title in selected
@@ -217,8 +243,13 @@ def ask_tutor_with_rag(
     mode: Literal["lecture", "general"] = "lecture",
     response_style: str = "explanation",
     gemini_client: Any = None,
+    previous_question: str = "",
 ) -> tuple[str, list[dict[str, str]]]:
     """Retrieve grounded lecture chunks and synthesize a cited tutor answer."""
+    followup = previous_question and (not _tokenize(question) or re.search(
+        r"\b(it|that|those|this|them|again|example|why|simpler|more)\b", question, re.I))
+    if followup:
+        question = f"Previous question: {previous_question[:500]}\nFollow-up: {question}"
     chunks = retrieve_relevant_chunks(
         db=db,
         user_id=user_id,
@@ -238,7 +269,16 @@ def ask_tutor_with_rag(
 
     seen_citations: set[tuple[str, str]] = set()
     citations: list[dict[str, str]] = []
-    for chunk in chunks:
+    numbers = {int(n) for n in re.findall(r"\[Source (\d{1,3})\b", answer, re.I)}
+    references = Counter(c["reference"].casefold() for c in chunks)
+    for number, chunk in enumerate(chunks, start=1):
+        ref = chunk["reference"]
+        if numbers:
+            if number not in numbers:
+                continue
+        elif (references[ref.casefold()] != 1
+              or not re.search(rf"(?<!\w){re.escape(ref)}(?!\w)", answer, re.I)):
+            continue
         key = (chunk["lectureId"], chunk["reference"])
         if key not in seen_citations:
             seen_citations.add(key)
@@ -247,6 +287,8 @@ def ask_tutor_with_rag(
                     "lectureId": chunk["lectureId"],
                     "lectureTitle": chunk["lectureTitle"],
                     "reference": chunk["reference"],
+                    "quote": chunk["text"][:240],
+                    "segmentId": chunk["segmentId"],
                 }
             )
 

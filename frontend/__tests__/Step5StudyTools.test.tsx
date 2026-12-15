@@ -177,6 +177,8 @@ describe("Step 5 study tools UI", () => {
     vi.spyOn(studyService, "fetchQuizzes").mockResolvedValue([]);
     vi.spyOn(studyService, "fetchLectures").mockResolvedValue([sampleLecture]);
     vi.spyOn(studyService, "fetchQuizAttempts").mockResolvedValue(history);
+    vi.spyOn(studyService, "beginQuiz").mockResolvedValue({runId: "run-1", mode: "practice", elapsedSeconds: 10});
+    vi.spyOn(studyService, "saveQuizDraft").mockResolvedValue(1);
     const genQuizSpy = vi
       .spyOn(studyService, "generateQuiz")
       .mockResolvedValue(generatedQuiz);

@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated
 
@@ -18,20 +18,25 @@ from fastapi import (
     status,
 )
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, defer, selectinload
 
 from app.core.config import settings
-from app.core.dependencies import get_current_user
+from app.core.dependencies import get_current_token_payload, get_current_user
+from app.core.rate_limit import enforce_study_budget
+from app.core.security import create_access_token
 from app.db.dependencies import get_db
 from app.db.session import SessionLocal
-from app.models.document import Document
+from app.models.document import Document, LectureRevision
 from app.models.organization import Course, Folder, Subject, Tag
 from app.models.processing_job import ProcessingJob
+from app.models.tutor import TutorMessage
 from app.models.user import User
 from app.schemas.document import (
     ALLOWED_GENERATION_TARGETS,
+    DiagramEdit,
+    DiagramMask,
     GenerationTarget,
     LectureResponse,
     LectureStatusResponse,
@@ -46,6 +51,8 @@ from app.schemas.notes import (
     LectureSummaryVariantResponse,
     SummarizeLectureRequest,
 )
+from app.schemas.study import study_level
+from app.services import tag_service
 from app.services.analytics_service import get_lecture_counts
 from app.services.gemini_service import generate_concept_map, generate_lecture_summary
 from app.utils.file_utils import (
@@ -63,6 +70,7 @@ router = APIRouter(
 
 
 class ReprocessLectureRequest(BaseModel):
+    transcript: str | None = Field(default=None, max_length=settings.MAX_EXTRACTED_CHARS)
     targets: list[GenerationTarget] | None = None
 
 
@@ -103,26 +111,16 @@ def _parse_tags_input(raw_tags: str) -> list[str]:
 
 
 def _resolve_user_tags(db: Session, user_id: int, tag_names: list[str]) -> list[Tag]:
-    resolved: list[Tag] = []
-    seen: set[str] = set()
+    if not tag_names:
+        return []
+    available = tag_service.user_tags(db, user_id)
+    selected: dict[str, Tag] = {}
     for raw in tag_names:
-        name = raw.strip()[:64]
-        lowered = name.lower()
-        if not name or lowered in seen:
-            continue
-        seen.add(lowered)
-        tag = db.scalar(
-            select(Tag).where(
-                Tag.user_id == user_id,
-                func.lower(Tag.name) == lowered,
-            )
-        )
-        if tag is None:
-            tag = Tag(user_id=user_id, name=name)
-            db.add(tag)
-            db.flush()
-        resolved.append(tag)
-    return resolved
+        name = tag_service.label(raw)
+        key = tag_service.key(name)
+        if key and key not in selected:
+            selected[key] = available.get(key) or Tag(user_id=user_id, name=name)
+    return list(selected.values())
 
 
 def _get_owned_lecture_or_404(
@@ -192,6 +190,11 @@ def _validate_owned_organization_refs(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Folder not found."
             )
 
+    associations = {obj.subject_id for obj in [course_obj, folder_obj] if obj and obj.subject_id is not None}
+    if subject_id:
+        associations.add(subject_id)
+    if len(associations) > 1:
+        raise HTTPException(400, "Choose a course and folder belonging to the same subject.")
     return subject_obj, course_obj, folder_obj
 
 
@@ -201,16 +204,10 @@ def _get_latest_jobs_map(
     """Load the most recent ProcessingJob row per document in one query."""
     if not doc_ids:
         return {}
-    rows = db.scalars(
-        select(ProcessingJob)
-        .where(ProcessingJob.document_id.in_(doc_ids))
-        .order_by(ProcessingJob.document_id.asc(), ProcessingJob.id.desc())
-    ).all()
-    latest: dict[int, ProcessingJob] = {}
-    for row in rows:
-        if row.document_id not in latest:
-            latest[row.document_id] = row
-    return latest
+    latest_ids = (select(func.max(ProcessingJob.id)).where(ProcessingJob.document_id.in_(doc_ids))
+                  .group_by(ProcessingJob.document_id))
+    rows = db.scalars(select(ProcessingJob).where(ProcessingJob.id.in_(latest_ids)))
+    return {row.document_id: row for row in rows}
 
 
 def _enqueue_lecture_job(
@@ -238,8 +235,23 @@ def _enqueue_lecture_job(
     job.queue_backend = queue_backend
     job.celery_task_id = celery_task_id
     if fallback_reason:
+        db.refresh(job, with_for_update=True)
         job.details = {**(job.details or {}), "fallback_reason": fallback_reason}
+        job.queue_backend = queue_backend
     db.commit()
+
+
+@router.get("/capabilities")
+def upload_capabilities(current_user: Annotated[User, Depends(get_current_user)]):
+    import shutil
+
+    from app.utils.file_utils import ALLOWED_FORMATS
+
+    return {"extensions": list(ALLOWED_FORMATS), "maxMB": settings.MAX_UPLOAD_SIZE_MB,
+            "maxPages": settings.MAX_PDF_PAGES, "cloud": not current_user.local_only and bool(settings.GEMINI_API_KEY.strip()),
+            "speech": bool(shutil.which(settings.WHISPER_CLI_PATH or "whisper")),
+            "video": bool(shutil.which(settings.FFMPEG_PATH or "ffmpeg")),
+            "ocr": bool(shutil.which("tesseract"))}
 
 
 @router.get("", response_model=list[LectureResponse])
@@ -256,6 +268,7 @@ def list_lectures(
     status_filter: str | None = Query(default=None, alias="status"),
     q: str | None = Query(default=None),
     include_archived: bool = Query(default=False),
+    compact: bool = Query(default=True),
 ):
     """List lectures belonging to the authenticated user with rich organization filters."""
     stmt = (
@@ -268,6 +281,11 @@ def list_lectures(
         )
         .where(Document.user_id == current_user.id)
     )
+    if compact:
+        stmt = stmt.options(
+            defer(Document.extracted_text), defer(Document.segments), defer(Document.summary_variants),
+            defer(Document.concept_nodes), defer(Document.concept_edges), defer(Document.key_takeaways)
+        )
     if not include_archived:
         stmt = stmt.where(Document.is_archived.is_(False))
     if subject_id is not None:
@@ -281,8 +299,10 @@ def list_lectures(
     if status_filter:
         stmt = stmt.where(Document.status == status_filter.strip().lower())
     if tag:
-        cleaned_tag = tag.strip().lower()
-        stmt = stmt.join(Document.tags).where(func.lower(Tag.name) == cleaned_tag)
+        matching_ids = [tag_id for tag_id, name in db.execute(
+            select(Tag.id, Tag.name).where(Tag.user_id == current_user.id)
+        ) if tag_service.key(name) == tag_service.key(tag)]
+        stmt = stmt.where(Document.tags.any(Tag.id.in_(matching_ids)))
     if q and q.strip():
         like = f"%{q.strip()}%"
         stmt = stmt.where(
@@ -310,6 +330,7 @@ def list_lectures(
             flashcard_count=fc_counts.get(doc.id, 0),
             quiz_count=quiz_counts.get(doc.id, 0),
             latest_job=latest_jobs.get(doc.id),
+            compact=compact,
         )
         for doc in documents
     ]
@@ -336,6 +357,7 @@ async def upload_lecture(
     allow_duplicate: bool = Form(default=False),
 ):
     """Upload a lecture material, detect duplicates, link organization metadata, and process."""
+    enforce_study_budget(request, current_user.id)
     spec = validate_upload_metadata(file)
     parsed_targets = _parse_targets(targets)
     parsed_tag_names = _parse_tags_input(tags)
@@ -357,6 +379,11 @@ async def upload_lecture(
         upload_dir=upload_dir,
     )
 
+    db.execute(select(User.id).where(User.id == current_user.id).with_for_update())
+    used = db.scalar(select(func.sum(Document.file_size)).where(Document.user_id == current_user.id)) or 0
+    if used + byte_size > settings.MAX_LIBRARY_MB * 1024**2:
+        destination.unlink(missing_ok=True)
+        raise HTTPException(413, "Library storage limit reached. Remove unused originals first.")
     if not allow_duplicate:
         duplicate = db.scalar(
             select(Document).where(
@@ -374,10 +401,10 @@ async def upload_lecture(
             )
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=f"Duplicate material detected: '{safe_title}' already exists in your library.",
+                detail={"message": f"Duplicate material detected: '{safe_title}' already exists in your library.",
+                        "lectureId": str(duplicate.id), "title": safe_title},
                 headers={
                     "X-Duplicate-Lecture-Id": str(duplicate.id),
-                    "X-Duplicate-Lecture-Title": safe_title,
                 },
             )
 
@@ -417,10 +444,9 @@ async def upload_lecture(
         progress=0,
         targets=parsed_targets,
     )
-    if parsed_tag_names:
-        document.tags = _resolve_user_tags(db, current_user.id, parsed_tag_names)
-
     try:
+        if parsed_tag_names:
+            document.tags = _resolve_user_tags(db, current_user.id, parsed_tag_names)
         db.add(document)
         db.flush()
         job = ProcessingJob(
@@ -433,18 +459,17 @@ async def upload_lecture(
             attempts=0,
             max_attempts=max(1, settings.CELERY_TASK_MAX_RETRIES + 1),
             queue_backend="background",
-            details={"targets": parsed_targets},
+            details={"targets": parsed_targets, "localOnly": current_user.local_only},
         )
         db.add(job)
         db.commit()
-        db.refresh(document)
-        db.refresh(job)
     except Exception:
         db.rollback()
         if destination.exists():
             destination.unlink()
         raise
 
+    # Once committed, a transient refresh/dispatch error must never destroy the original.
     _enqueue_lecture_job(
         db=db,
         request=request,
@@ -492,13 +517,20 @@ def update_lecture(
     fields_set = payload.model_fields_set
     subject_obj: Subject | None = None
 
+    # A move can omit old associations. Drop only those incompatible with the
+    # destination. Explicit conflicting selections still get a validation error.
+    if "subject_id" in fields_set and payload.subject_id != document.subject_id:
+        if "course_id" not in fields_set and document.course_rel and document.course_rel.subject_id not in (None, payload.subject_id):
+            document.course_id = None
+        if "folder_id" not in fields_set and document.folder_rel and document.folder_rel.subject_id not in (None, payload.subject_id):
+            document.folder_id = None
     if "subject_id" in fields_set or "course_id" in fields_set or "folder_id" in fields_set:
         subject_obj, _course_obj, _folder_obj = _validate_owned_organization_refs(
             db=db,
             user_id=current_user.id,
-            subject_id=payload.subject_id if "subject_id" in fields_set else None,
-            course_id=payload.course_id if "course_id" in fields_set else None,
-            folder_id=payload.folder_id if "folder_id" in fields_set else None,
+            subject_id=payload.subject_id if "subject_id" in fields_set else document.subject_id,
+            course_id=payload.course_id if "course_id" in fields_set else document.course_id,
+            folder_id=payload.folder_id if "folder_id" in fields_set else document.folder_id,
         )
         if "subject_id" in fields_set:
             document.subject_id = payload.subject_id
@@ -512,6 +544,7 @@ def update_lecture(
     if subject_obj is not None:
         document.subject = subject_obj.name[:150]
     elif payload.subject is not None:
+        document.subject_id = None
         document.subject = payload.subject.strip()[:150] or "General"
     if payload.tags is not None:
         document.tags = _resolve_user_tags(db, current_user.id, payload.tags)
@@ -541,6 +574,7 @@ def get_lecture_status(
     latest_job = _get_latest_jobs_map(db, [document.id]).get(document.id)
     normalized_status = normalize_lecture_status(document.status)
     return LectureStatusResponse(
+        can_recover=processing_job_to_response(latest_job).can_recover if latest_job else False,
         lecture_id=str(document.id),
         status=normalized_status,
         progress=document.progress,
@@ -607,6 +641,29 @@ def download_lecture(
     )
 
 
+@router.post("/{lecture_id}/media-session")
+def start_media_session(
+    lecture_id: int,
+    request: Request,
+    response: Response,
+    payload: Annotated[dict, Depends(get_current_token_payload)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Grant a browser player access to one recording without exposing a token in its URL."""
+    document = _get_owned_lecture_or_404(lecture_id, current_user.id, db)
+    if document.source_type not in {"video", "audio"}:
+        raise HTTPException(400, "Choose an audio or video recording.")
+    _resolve_stored_file_or_404(document, request)
+    path = f"/api/v1/lectures/{lecture_id}/preview"
+    token = create_access_token(data={"sub": str(current_user.id), "preview": path},
+                                session_token_id=payload["jti"], expires_delta=timedelta(hours=2))
+    response.set_cookie("ltl_media", token, httponly=True, path=path, max_age=7200,
+                        secure=settings.ENVIRONMENT == "production" or request.url.scheme == "https",
+                        samesite="strict")
+    return {"path": path}
+
+
 @router.get("/{lecture_id}/preview")
 def preview_lecture_file(
     lecture_id: int,
@@ -623,7 +680,7 @@ def preview_lecture_file(
         media_type=document.content_type or "application/octet-stream",
         content_disposition_type="inline",
         filename=document.filename,
-        headers={"X-Content-Type-Options": "nosniff"},
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"},
     )
 
 
@@ -642,11 +699,23 @@ def reprocess_lecture(
 ):
     """Re-run extraction, chunking, and AI artifact generation for an existing lecture."""
     document = _get_owned_lecture_or_404(lecture_id, current_user.id, db)
+    db.refresh(document, with_for_update=True)
+    enforce_study_budget(request, current_user.id)
     if document.status in {"pending", "processing"}:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Lecture is already queued or processing.",
-        )
+        prior = db.scalar(select(ProcessingJob).where(ProcessingJob.document_id == lecture_id)
+                          .order_by(ProcessingJob.id.desc()).limit(1).with_for_update())
+        now = datetime.now(timezone.utc)
+        if prior and prior.updated_at.replace(tzinfo=timezone.utc) > now - timedelta(minutes=settings.JOB_STALE_MINUTES):
+            raise HTTPException(409, "Lecture is already queued or processing.")
+        if prior:
+            prior.status = prior.stage = "failed"
+            prior.completed_at = now
+            prior.error_message = "Timed out. Replaced by a new processing request."
+
+    if payload and "transcript" in payload.model_fields_set:
+        if payload.transcript is not None and (not payload.transcript.strip() or "\x00" in payload.transcript):
+            raise HTTPException(422, "Provide readable transcript text.")
+        document.transcript_override = payload.transcript.strip() if payload.transcript else None
 
     if payload and payload.targets is not None:
         document.targets = list(payload.targets)
@@ -665,7 +734,7 @@ def reprocess_lecture(
         attempts=0,
         max_attempts=max(1, settings.CELERY_TASK_MAX_RETRIES + 1),
         queue_backend="background",
-        details={"targets": list(document.targets or [])},
+        details={"targets": list(document.targets or []), "localOnly": current_user.local_only},
     )
     db.add(job)
     db.commit()
@@ -707,7 +776,7 @@ def summarize_lecture(
             detail="Lecture processing must finish before generating a summary mode.",
         )
 
-    level = payload.explanation_level or current_user.preferred_explanation_level
+    level = payload.explanation_level or study_level(current_user.preferred_explanation_level)
     cache_key = f"{payload.mode}:{level}"
     variants = dict(getattr(document, "summary_variants", None) or {})
 
@@ -723,7 +792,8 @@ def summarize_lecture(
             updatedAt=str(cached.get("updatedAt") or datetime.now(timezone.utc).isoformat()),
         )
 
-    gemini_client = getattr(request.app.state, "gemini_client", None)
+    enforce_study_budget(request, current_user.id)
+    gemini_client = False if current_user.local_only else getattr(request.app.state, "gemini_client", None)
     generated = generate_lecture_summary(
         title=document.title or document.filename,
         subject=document.subject or "General",
@@ -773,7 +843,8 @@ def regenerate_lecture_mind_map(
             detail="Lecture processing must finish before regenerating its concept map.",
         )
 
-    gemini_client = getattr(request.app.state, "gemini_client", None)
+    enforce_study_budget(request, current_user.id)
+    gemini_client = False if current_user.local_only else getattr(request.app.state, "gemini_client", None)
     nodes, edges = generate_concept_map(
         title=document.title or document.filename,
         subject=document.subject or "General",
@@ -796,6 +867,28 @@ def regenerate_lecture_mind_map(
     )
 
 
+@router.put("/{lecture_id}/diagram", response_model=list[DiagramMask])
+def save_diagram(
+    lecture_id: int,
+    payload: DiagramEdit,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Save private, percentage-based label masks without altering the original image."""
+    document = _get_owned_lecture_or_404(lecture_id, current_user.id, db)
+    db.refresh(document, attribute_names=["diagram_masks", "source_type"], with_for_update=True)
+    if document.source_type != "image":
+        raise HTTPException(400, "Choose an uploaded image for diagram practice.")
+    if document.diagram_masks != [mask.model_dump() for mask in payload.previous]:
+        raise HTTPException(409, "The diagram changed elsewhere. Reopen the preview before editing.")
+    if any(m.left + m.width > 100 or m.top + m.height > 100 or not m.prompt.strip()
+           or not m.answer.strip() for m in payload.masks):
+        raise HTTPException(422, "Each label needs a prompt, an answer and a box inside the image.")
+    document.diagram_masks = [mask.model_dump() for mask in payload.masks]
+    db.commit()
+    return payload.masks
+
+
 @router.delete("/{lecture_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_lecture(
     lecture_id: int,
@@ -810,8 +903,29 @@ def delete_lecture(
         request.app.state, "upload_dir", settings.upload_dir_path
     )
 
+    # All-library answers have no document foreign key. Clear the generated
+    # response as well as its quotations while preserving the learner's question.
+    messages = db.scalars(select(TutorMessage).where(
+        TutorMessage.user_id == current_user.id, TutorMessage.document_id.is_(None),
+        TutorMessage.role == "assistant",
+    ).execution_options(yield_per=100))
+    for message in messages:
+        if any(str(c.get("lectureId")) == str(document.id) for c in message.citations or []):
+            message.content = "This answer was removed because a source lecture was deleted."
+            message.citations = []
     db.delete(document)
     db.commit()
 
     delete_stored_file(storage_path, upload_dir=upload_dir)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/{lecture_id}/revisions")
+def lecture_revisions(lecture_id: int, current_user: Annotated[User, Depends(get_current_user)],
+                      db: Annotated[Session, Depends(get_db)], before: int | None = None):
+    _get_owned_lecture_or_404(lecture_id, current_user.id, db)
+    stmt = select(LectureRevision).where(LectureRevision.document_id == lecture_id)
+    if before:
+        stmt = stmt.where(LectureRevision.id < before)
+    rows = db.scalars(stmt.order_by(LectureRevision.id.desc()).limit(10))
+    return [{"id": row.id, "savedAt": row.created_at, "content": row.content} for row in rows]

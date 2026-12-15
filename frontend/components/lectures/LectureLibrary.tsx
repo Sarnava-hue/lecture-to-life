@@ -122,6 +122,24 @@ export default function LectureLibrary() {
     };
   }, [mockMode]);
 
+  useEffect(() => {
+    if (mockMode || !lectures.some(item => ["processing", "pending"].includes(item.status))) return;
+    let cancelled = false;
+    const refresh = () => {
+      if (document.hidden) return;
+      void fetchLectures().then(rows => {
+        if (!cancelled) setLectures(rows);
+      }).catch(err => { if (!cancelled) setLoadError(extractApiErrorMessage(err).message); });
+    };
+    const timer = window.setInterval(refresh, 5000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [mockMode, lectures]);
+
   const subjects = useMemo(() => {
     const unique = Array.from(new Set(lectures.map((item) => item.subject)));
     return ["All", ...unique];
@@ -164,7 +182,7 @@ export default function LectureLibrary() {
         <div>
           <h1 className="text-3xl font-bold text-foreground">My Lectures</h1>
           <p className="mt-1.5 text-muted-foreground">
-            Browse, search, and open AI-generated study sessions from your materials.
+            Open a study session or <Link href="/materials" className="underline">organize and restore files</Link>.
           </p>
         </div>
 

@@ -119,7 +119,7 @@ function buildLiveNotifications(
       id: "due-cards",
       title: `${flashcardsDue} flashcard${flashcardsDue === 1 ? "" : "s"} due`,
       detail: "Open Flashcards to review due spaced-repetition cards",
-      href: "/flashcards",
+      href: "/flashcards?due=1",
       kind: "due",
     });
   }
@@ -252,11 +252,13 @@ export default function Navbar({ onOpenMobileNav }: NavbarProps) {
       return;
     }
 
+    const account = getAccessToken();
     void Promise.allSettled([
       fetchLectures(),
       fetchCurrentUser(),
       fetchDashboardSummary(),
     ]).then(([lecturesRes, userRes, dashboardRes]) => {
+      if (account !== getAccessToken()) return;
       const loadedLectures =
         lecturesRes.status === "fulfilled" ? lecturesRes.value : [];
       if (lecturesRes.status === "fulfilled") {
@@ -287,6 +289,30 @@ export default function Navbar({ onOpenMobileNav }: NavbarProps) {
       window.removeEventListener("lectures:updated", handleSync);
     };
   }, [loadHeaderContext]);
+
+  useEffect(() => {
+    if (mockMode) return;
+    let timer: number | undefined;
+    let active = true;
+    function refreshCounts() {
+      clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const account = getAccessToken();
+        if (!account) return;
+        void fetchDashboardSummary().then(data => {
+          if (active && account === getAccessToken()) {
+            setNotifications(prev => [...buildLiveNotifications([], data.flashcardsDue), ...prev.filter(n => n.kind !== "due")].slice(0, 6));
+          }
+        }).catch(() => {});
+      }, 650);
+    }
+    window.addEventListener("study:updated", refreshCounts);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      window.removeEventListener("study:updated", refreshCounts);
+    };
+  }, [mockMode]);
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {

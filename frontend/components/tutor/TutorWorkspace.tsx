@@ -20,6 +20,7 @@ import {
   askTutor,
   fetchLectures,
   fetchTutorHistory,
+  fetchThreads,
 } from "@/lib/services/study-service";
 import type {
   Lecture,
@@ -29,6 +30,7 @@ import type {
 } from "@/types/study";
 
 const TUTOR_RESPONSE_STYLES: { value: TutorResponseStyle; label: string }[] = [
+  { value: "hint", label: "Hint first" },
   { value: "explanation", label: "Concept Explanation" },
   { value: "step_by_step", label: "Step-by-Step" },
   { value: "example", label: "With Examples" },
@@ -84,7 +86,19 @@ export default function TutorWorkspace({
     }
     return initialLectureId;
   });
-  const [chatSession, setChatSession] = useState(1);
+  const abortRef = useRef<AbortController | null>(null);
+  const [chatSession, setChatSession] = useState("");
+  const [threads, setThreads] = useState<{id: string; title: string}[]>([]);
+  const [loading, setLoading] = useState(!mockMode);
+  function selectChat(id: string, scope = scopeId) {
+    abortRef.current?.abort();
+    setIsResponding(false);
+    setMessages(initialTutorMessages);
+    setLoading(!mockMode);
+    setScopeId(scope);
+    setChatSession(id);
+    setInput("");
+  }
   const [tutorMode, setTutorMode] = useState<TutorMode>("lecture");
   const [responseStyle, setResponseStyle] =
     useState<TutorResponseStyle>("explanation");
@@ -93,7 +107,6 @@ export default function TutorWorkspace({
   const [isResponding, setIsResponding] = useState(false);
   const [historyError, setHistoryError] = useState("");
 
-  const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -127,7 +140,13 @@ export default function TutorWorkspace({
     }
 
     let cancelled = false;
-    void fetchTutorHistory(scopeId === "all" ? undefined : scopeId)
+    void fetchThreads(scopeId).then((list) => {
+      if (cancelled) return [];
+      setThreads(list);
+      const current = chatSession || list[0]?.id || "default";
+      if (!chatSession) setChatSession(current);
+      return fetchTutorHistory(scopeId, current);
+    })
       .then((history) => {
         if (!cancelled) {
           setMessages(history.length > 0 ? history : initialTutorMessages);
@@ -136,14 +155,16 @@ export default function TutorWorkspace({
       })
       .catch((err) => {
         if (!cancelled) {
+          setLoading(false);
+          if (!chatSession) setChatSession("default");
           setHistoryError(extractApiErrorMessage(err).message);
         }
-      });
+      }).finally(() => { if (!cancelled && chatSession) setLoading(false); });
 
     return () => {
       cancelled = true;
     };
-  }, [mockMode, scopeId]);
+  }, [mockMode, scopeId, chatSession]);
 
   useEffect(() => {
     if (typeof bottomRef.current?.scrollIntoView === "function") {
@@ -153,15 +174,14 @@ export default function TutorWorkspace({
 
   function handleResetChat() {
     abortRef.current?.abort();
-    abortRef.current = null;
     setIsResponding(false);
-    setChatSession((prev) => prev + 1);
+    selectChat(crypto.randomUUID());
     setMessages(initialTutorMessages);
   }
 
   async function handleSendMessage(text: string) {
     const trimmed = text.trim();
-    if (!trimmed || isResponding) {
+    if (loading || !trimmed || isResponding) {
       return;
     }
 
@@ -187,6 +207,7 @@ export default function TutorWorkspace({
       const reply = await askTutor(
         {
           question: trimmed,
+          threadId: chatSession,
           lectureId: scopeId === "all" ? undefined : scopeId,
           mode: tutorMode,
           responseStyle,
@@ -194,6 +215,8 @@ export default function TutorWorkspace({
         controller.signal
       );
 
+      if (controller.signal.aborted) return;
+      setThreads(prev => [{id: chatSession, title: trimmed.slice(0,80)}, ...prev.filter(t => t.id !== chatSession)]);
       const aiMsg: TutorMessage = {
         id: `a-${chatSession}-${nextOrdinal + 1}`,
         role: "assistant",
@@ -219,7 +242,7 @@ export default function TutorWorkspace({
         },
       ]);
     } finally {
-      setIsResponding(false);
+      if (!controller.signal.aborted) setIsResponding(false);
     }
   }
 
@@ -236,7 +259,8 @@ export default function TutorWorkspace({
   }
 
   const prompts =
-    suggestedPromptsByScope[scopeId] ?? suggestedPromptsByScope.all;
+    mockMode ? suggestedPromptsByScope[scopeId] ?? suggestedPromptsByScope.all :
+      ["Summarize the main points", "Give me a hint about this lecture", "What are the key concepts?"];
 
   return (
     <div className="space-y-6">
@@ -248,6 +272,11 @@ export default function TutorWorkspace({
           </p>
         </div>
 
+        {threads.length > 0 && <select aria-label="Conversation" className="max-w-64 border rounded-lg bg-background p-2" value={chatSession}
+          onChange={event => selectChat(event.target.value)}>
+          {!threads.some(t => t.id === chatSession) && <option value={chatSession}>New conversation</option>}
+          {threads.map(t => <option key={t.id} value={t.id}>{t.title}</option>)}
+        </select>}
         <Button
           type="button"
           variant="outline"
@@ -324,7 +353,7 @@ export default function TutorWorkspace({
                 type="button"
                 variant={scopeId === "all" ? "default" : "ghost"}
                 size="sm"
-                onClick={() => setScopeId("all")}
+                onClick={() => selectChat("", "all")}
                 className="w-full justify-start rounded-lg"
               >
                 <Sparkles size={15} />
@@ -337,7 +366,7 @@ export default function TutorWorkspace({
                   type="button"
                   variant={scopeId === lecture.id ? "default" : "ghost"}
                   size="sm"
-                  onClick={() => setScopeId(lecture.id)}
+                  onClick={() => selectChat("", lecture.id)}
                   className="h-auto w-full justify-start rounded-lg py-2 text-left"
                 >
                   <BookOpen size={15} className="shrink-0" />
@@ -367,7 +396,7 @@ export default function TutorWorkspace({
           </CardContent>
         </Card>
 
-        <Card className="flex h-[600px] flex-col rounded-2xl py-0 shadow-sm lg:col-span-3">
+        <Card className="order-first lg:order-none flex h-[min(70dvh,600px)] min-w-0 flex-col rounded-2xl py-0 shadow-sm lg:col-span-3">
           {historyError && (
             <p
               role="alert"
@@ -420,7 +449,8 @@ export default function TutorWorkspace({
                         {message.citations.map((citation) => (
                           <Link
                             key={`${message.id}-${citation.lectureId}-${citation.reference}`}
-                            href={`/lectures/${citation.lectureId}`}
+                            title={citation.quote}
+                            href={`/lectures/${citation.lectureId}${citation.segmentId ? `#source-${encodeURIComponent(citation.segmentId)}` : ""}`}
                           >
                             <Badge variant="secondary" className="hover:bg-primary/15">
                               {citation.lectureTitle} · {citation.reference}
@@ -457,6 +487,7 @@ export default function TutorWorkspace({
           >
             <Textarea
               value={input}
+              disabled={loading}
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={handleTextareaKeyDown}
               placeholder="Ask a question about your lectures (Enter to send, Shift+Enter for new line)..."

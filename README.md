@@ -22,6 +22,10 @@ Lecture-to-Life is an AI-powered learning companion that transforms lecture docu
 
 ## Quick Start
 
+See the [implementation and verification report](docs/review-2026-12-14/implementation.md) for the 91 review items, migration precautions, recovery drill and browser checks. The original review describes the project before these changes.
+
+Use the same hostname for the frontend and API, for example `localhost` on both ports. Browser sessions use an HttpOnly refresh cookie. Set `NEXT_PUBLIC_API_URL` before building the frontend. The backend reads `backend/.env`, with process variables taking precedence. Compose reads its own environment from the shell and root `.env`.
+
 ### Backend
 ```bash
 cd backend
@@ -41,11 +45,11 @@ uvicorn app.main:app --reload
 ```bash
 cd frontend
 cp .env.local.example .env.local
-npm install
+npm ci
 npm run dev
 ```
 
-Or run PostgreSQL + FastAPI with Docker:
+Alternatively start PostgreSQL, Redis, FastAPI and the worker from the project root. Start the frontend separately.
 
 ```bash
 docker compose up --build

@@ -153,6 +153,7 @@ class GenerateStudyNoteRequest(BaseModel):
 
 
 class UpdateStudyNoteRequest(BaseModel):
+    expected_update: str | None = Field(default=None, alias="expectedUpdate")
     title: str | None = Field(default=None, min_length=1, max_length=255)
     summary_mode: SummaryMode | None = Field(default=None, alias="summaryMode")
     explanation_level: ExplanationLevel | None = Field(

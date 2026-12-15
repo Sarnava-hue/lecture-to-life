@@ -1,5 +1,5 @@
 import io
-import textwrap
+from html import escape
 from typing import Any
 
 import docx
@@ -132,58 +132,24 @@ def export_note_to_pdf_bytes(
     """Render a structured StudyNote into a cleanly paginated PDF via PyMuPDF."""
     blocks = _collect_note_lines(note, lecture_title, subject)
 
-    pdf_doc = pymupdf.open()
-    page_w, page_h = 595.0, 842.0  # A4
-    margin_x, margin_y = 48.0, 50.0
-    page = pdf_doc.new_page(width=page_w, height=page_h)
-    y = margin_y
-
-    def ensure_space(needed_h: float) -> None:
-        nonlocal page, y
-        if y + needed_h > page_h - margin_y:
-            page = pdf_doc.new_page(width=page_w, height=page_h)
-            y = margin_y
-
-    style_map: dict[str, tuple[float, float, int, tuple[float, float, float]]] = {
-        "h1": (16.0, 22.0, 82, (0.12, 0.14, 0.24)),
-        "meta": (9.5, 14.0, 92, (0.38, 0.42, 0.50)),
-        "h2": (12.5, 18.0, 85, (0.18, 0.28, 0.56)),
-        "h3": (10.8, 15.5, 88, (0.15, 0.18, 0.26)),
-        "p": (10.0, 14.5, 88, (0.15, 0.15, 0.18)),
-        "bullet": (10.0, 14.5, 84, (0.15, 0.15, 0.18)),
-    }
-
+    tags = {"h1", "h2", "h3"}
+    parts = []
     for kind, raw_text in blocks:
-        text = raw_text.strip()
-        if not text:
-            continue
-        font_size, line_h, wrap_chars, color = style_map[kind]
-        if kind in {"h2", "h3"}:
-            y += 6.0
+        tag = kind if kind in tags else "p"
         prefix = "• " if kind == "bullet" else ""
-        x_offset = margin_x + (10.0 if kind == "bullet" else 0.0)
-
-        for para_line in text.splitlines() or [text]:
-            wrapped = textwrap.wrap(
-                para_line, width=wrap_chars, replace_whitespace=False
-            ) or [""]
-            for idx, line in enumerate(wrapped):
-                ensure_space(line_h)
-                drawn = f"{prefix}{line}" if idx == 0 else f"  {line}" if kind == "bullet" else line
-                safe_drawn = drawn.encode("latin-1", errors="replace").decode("latin-1")
-                page.insert_text(
-                    (x_offset, y),
-                    safe_drawn,
-                    fontsize=font_size,
-                    fontname="hebo" if kind.startswith("h") else "helv",
-                    color=color,
-                )
-                y += line_h
-        y += 3.0
-
-    data = pdf_doc.tobytes()
-    pdf_doc.close()
-    return data
+        body = "<br>".join(escape(line) for line in raw_text.strip().splitlines())
+        parts.append(f'<{tag} class="{kind}">{prefix}{body}</{tag}>')
+    story = pymupdf.Story(
+        html="".join(parts),
+        user_css="""body { font: 11pt sans-serif; color: #202438; }
+            h2 { font-size: 14pt; color: #304889; }
+            .meta { font-size: 10pt; color: #4d5668; }
+            .bullet { margin-left: 12pt; }""",
+    )
+    page = pymupdf.paper_rect("a4")
+    frame = pymupdf.Rect(48, 50, page.width - 48, page.height - 50)
+    with story.write_with_links(lambda number, filled: (page, frame, None)) as doc:
+        return doc.tobytes(garbage=4, deflate=True)
 
 
 def export_note_to_docx_bytes(

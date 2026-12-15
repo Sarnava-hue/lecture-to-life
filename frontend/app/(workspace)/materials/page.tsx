@@ -113,6 +113,7 @@ export default function MaterialsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
+  const [showArchive, setShowArchive] = useState(false);
   const [typeFilter, setTypeFilter] = useState("all");
   const [subjectFilter, setSubjectFilter] = useState("all");
   const [courseFilter, setCourseFilter] = useState("all");
@@ -145,7 +146,7 @@ export default function MaterialsPage() {
     setError("");
     try {
       const [docs, subList, courseList, folderList, tagList] = await Promise.all([
-        fetchLectures(),
+        fetchLectures({include_archived: true}),
         fetchSubjects(),
         fetchCourses(),
         fetchFolders(),
@@ -166,7 +167,7 @@ export default function MaterialsPage() {
   useEffect(() => {
     let cancelled = false;
     void Promise.all([
-      fetchLectures(),
+      fetchLectures({include_archived: true}),
       fetchSubjects(),
       fetchCourses(),
       fetchFolders(),
@@ -213,7 +214,7 @@ export default function MaterialsPage() {
       return;
     }
     const timer = window.setInterval(() => {
-      void fetchLectures()
+      void fetchLectures({include_archived: true})
         .then((docs) => setMaterials(docs))
         .catch(() => {
           // Keep current material list until next poll tick.
@@ -225,6 +226,7 @@ export default function MaterialsPage() {
   const filtered = useMemo(() => {
     const normalized = query.trim().toLowerCase();
     return materials.filter((item) => {
+      if (Boolean(item.isArchived) !== showArchive) return false;
       const matchesType =
         typeFilter === "all" || item.sourceType === typeFilter;
       const matchesSubject =
@@ -253,6 +255,7 @@ export default function MaterialsPage() {
       );
     });
   }, [
+    showArchive,
     courseFilter,
     folderFilter,
     materials,
@@ -412,11 +415,12 @@ export default function MaterialsPage() {
         <div>
           <h1 className="text-3xl font-bold text-foreground">Study Materials</h1>
           <p className="mt-1.5 text-muted-foreground">
-            Organize multimodal files by subject, course, folder, and tags with preview and duplicate protection.
+            Organize your lecture files or <Link href="/lectures" className="underline">switch to study sessions</Link>.
           </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={() => setShowArchive(prev => !prev)}>{showArchive ? "Back to active files" : "View archive"}</Button>
           {!mockMode && (
             <Button
               type="button"
@@ -688,6 +692,14 @@ export default function MaterialsPage() {
                     <Pencil size={14} />
                     Organize
                   </Button>
+                  <Button size="sm" variant="outline" onClick={async () => {
+                    try {
+                      const saved = await updateLecture(item.id, {isArchived: !item.isArchived});
+                      setMaterials(list => list.map(old => old.id === item.id ? saved : old));
+                    } catch (err) {setError(extractApiErrorMessage(err).message);}
+                  }}>
+                    {item.isArchived ? "Restore" : "Archive"}
+                  </Button>
 
                   <Button
                     type="button"
@@ -796,6 +808,10 @@ export default function MaterialsPage() {
                   onChange={(e) => {
                     const nextId = e.target.value;
                     setEditSubjectId(nextId);
+                    const oldCourse = courses.find(c => c.id === editCourseId);
+                    const oldFolder = folders.find(f => f.id === editFolderId);
+                    if (oldCourse?.subjectId && oldCourse.subjectId !== nextId) setEditCourseId("");
+                    if (oldFolder?.subjectId && oldFolder.subjectId !== nextId) setEditFolderId("");
                     const matched = subjects.find((s) => s.id === nextId);
                     if (matched) {
                       setEditSubject(matched.name);
@@ -825,7 +841,7 @@ export default function MaterialsPage() {
                   className="h-9 w-full rounded-lg border border-border bg-background px-2.5 text-sm"
                 >
                   <option value="">No course</option>
-                  {courses.map((c) => (
+                  {courses.filter(c => !editSubjectId || !c.subjectId || c.subjectId === editSubjectId).map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.code ? `${c.code} · ${c.title}` : c.title}
                     </option>
@@ -844,7 +860,7 @@ export default function MaterialsPage() {
                   className="h-9 w-full rounded-lg border border-border bg-background px-2.5 text-sm"
                 >
                   <option value="">Root library</option>
-                  {folders.map((f) => (
+                  {folders.filter(f => !editSubjectId || !f.subjectId || f.subjectId === editSubjectId).map((f) => (
                     <option key={f.id} value={f.id}>
                       {f.name}
                     </option>

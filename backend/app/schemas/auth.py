@@ -60,6 +60,8 @@ class UserLogin(BaseModel):
 
 
 class UserResponse(BaseModel):
+    local_only: bool = Field(default=False, alias="localOnly")
+    timezone_name: str = Field(default="UTC", alias="timezoneName")
     """Public user profile & study preferences returned by auth endpoints."""
 
     id: StrId
@@ -92,6 +94,21 @@ class UserResponse(BaseModel):
 
 
 class UserProfileUpdateRequest(BaseModel):
+    local_only: bool | None = Field(default=None, alias="localOnly")
+    timezone_name: str | None = Field(default=None, alias="timezoneName", max_length=64)
+
+    @field_validator("timezone_name")
+    @classmethod
+    def valid_zone(cls, value):
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        if value:
+            try:
+                ZoneInfo(value)
+            except (ZoneInfoNotFoundError, ValueError) as exc:
+                raise ValueError("Unknown time zone") from exc
+        return value or None
+
     """Payload for updating the authenticated user's profile and study settings."""
 
     name: str | None = Field(default=None, min_length=2, max_length=100)
@@ -137,7 +154,7 @@ class TokenResponse(BaseModel):
 
 
 class RefreshTokenRequest(BaseModel):
-    refresh_token: str = Field(..., min_length=16, max_length=512)
+    refresh_token: str | None = Field(default=None, min_length=16, max_length=512)
 
 
 class LogoutRequest(BaseModel):
@@ -192,3 +209,17 @@ class UserSessionResponse(BaseModel):
 
 class MessageResponse(BaseModel):
     message: str
+
+
+class EmailChangeRequest(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=72)
+
+    @field_validator("password")
+    @classmethod
+    def password_bytes(cls, value: str) -> str:
+        return _validate_password_length(value)
+
+
+class ConfirmEmailRequest(BaseModel):
+    code: str = Field(min_length=8, max_length=128)

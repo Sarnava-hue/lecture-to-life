@@ -66,7 +66,7 @@ def _run_ocr_on_bytes(
         return ""
 
     has_tesseract = shutil.which("tesseract") is not None
-    has_gemini = gemini_client is not None or bool(settings.GEMINI_API_KEY.strip())
+    has_gemini = gemini_client is not False and (gemini_client is not None or bool(settings.GEMINI_API_KEY.strip()))
     if not has_tesseract and not has_gemini:
         return ""
 
@@ -129,7 +129,11 @@ def _ocr_pdf_page_fallback(
 ) -> str:
     """Render full PDF page via PyMuPDF for OCR, with embedded-image fallback."""
     try:
-        pixmap = pymupdf_page.get_pixmap(dpi=180, alpha=False)
+        area = pymupdf_page.rect.width * pymupdf_page.rect.height
+        dpi = min(180, int(72 * (12000000 / max(1, area)) ** 0.5))
+        if dpi < 20:
+            return ""
+        pixmap = pymupdf_page.get_pixmap(dpi=dpi, alpha=False)
         png_bytes = pixmap.tobytes("png")
         rendered_text = _run_ocr_on_bytes(
             png_bytes, mime_type="image/png", gemini_client=gemini_client
@@ -170,6 +174,15 @@ def _ocr_pdf_page_images(page: Any, gemini_client: Any = None) -> str:
     return "\n".join(extracted_parts).strip()
 
 
+class ExtractionLimit(ValueError):
+    """The source exceeds the configured processing budget."""
+
+
+def _check_pages(count: int) -> None:
+    if count > settings.MAX_PDF_PAGES:
+        raise ExtractionLimit(f"Split the PDF into files with at most {settings.MAX_PDF_PAGES} pages.")
+
+
 def _extract_pdf_segments(
     file_path: Path, lecture_id: int, gemini_client: Any = None
 ) -> tuple[str, list[dict[str, Any]], str]:
@@ -179,6 +192,7 @@ def _extract_pdf_segments(
     try:
         with pymupdf.open(str(file_path)) as pdf_doc:
             page_count = len(pdf_doc)
+            _check_pages(page_count)
             for index, page in enumerate(pdf_doc, start=1):
                 text = (page.get_text("text") or "").strip()
 
@@ -217,6 +231,8 @@ def _extract_pdf_segments(
 
         duration = f"{page_count} page" if page_count == 1 else f"{page_count} pages"
         return "\n\n".join(pages_text), segments, duration
+    except ExtractionLimit:
+        raise
     except Exception as exc:
         logger.warning(
             "PyMuPDF extraction failed for %s; falling back to pypdf: %s",
@@ -224,7 +240,10 @@ def _extract_pdf_segments(
             exc,
         )
 
+    pages_text.clear()
+    segments.clear()
     reader = PdfReader(str(file_path))
+    _check_pages(len(reader.pages))
     for index, page in enumerate(reader.pages, start=1):
         text = (page.extract_text() or "").strip()
         if len(text) < 20:
@@ -256,7 +275,13 @@ def _extract_docx_segments(
     current_heading = "Overview"
     current_lines: list[str] = []
 
-    for paragraph in document.paragraphs:
+    for paragraph in document.iter_inner_content():
+        if isinstance(paragraph, docx.table.Table):
+            for row in paragraph.rows:
+                cells = [re.sub(r"\s+", " ", cell.text).strip() for cell in row.cells]
+                if any(cells):
+                    current_lines.append(" | ".join(cells))
+            continue
         text = paragraph.text.strip()
         if not text:
             continue
@@ -271,15 +296,6 @@ def _extract_docx_segments(
 
     if current_lines:
         sections.append((current_heading, current_lines))
-
-    for t_index, table in enumerate(document.tables, start=1):
-        table_lines: list[str] = []
-        for row in table.rows:
-            cells = [re.sub(r"\s+", " ", cell.text).strip() for cell in row.cells]
-            if any(cells):
-                table_lines.append(" | ".join(cells))
-        if table_lines:
-            sections.append((f"Table {t_index}", table_lines))
 
     segments: list[dict[str, Any]] = []
     full_parts: list[str] = []
@@ -317,6 +333,17 @@ def _extract_pptx_segments(
                 slide_entries.append((int(match.group(1)), info))
 
         slide_entries.sort(key=lambda item: item[0])
+        if {"ppt/presentation.xml", "ppt/_rels/presentation.xml.rels"}.issubset(archive.namelist()):
+            import posixpath
+            rels = ElementTree.fromstring(archive.read("ppt/_rels/presentation.xml.rels"))
+            paths = {r.attrib.get("Id"): posixpath.normpath(
+                posixpath.join("ppt", r.attrib.get("Target", ""))).lstrip("/") for r in rels}
+            presentation = ElementTree.fromstring(archive.read("ppt/presentation.xml"))
+            ordered = [paths.get(key) for node in presentation.iter() if node.tag.endswith("}sldId")
+                       for name, key in node.attrib.items() if name.endswith("}id")]
+            entries = {info.filename: info for _, info in slide_entries}
+            if ordered:
+                slide_entries = [(i, entries[path]) for i, path in enumerate(ordered, start=1) if path in entries]
         for slide_num, info in slide_entries:
             raw_xml = archive.read(info.filename)
             root = ElementTree.fromstring(raw_xml)
@@ -344,7 +371,7 @@ def _extract_pptx_segments(
             }
         )
 
-    slide_count = len(slides)
+    slide_count = len(slide_entries)
     duration = f"{slide_count} slide" if slide_count == 1 else f"{slide_count} slides"
     return "\n\n".join(full_parts), segments, duration
 
@@ -392,21 +419,7 @@ def _extract_ppt_segments(
     )
 
     if not cleaned:
-        fallback = (
-            "Legacy .ppt binary uploaded. Convert to .pptx or .pdf for full slide layout extraction."
-        )
-        return (
-            fallback,
-            [
-                {
-                    "id": f"{lecture_id}-ppt1",
-                    "label": "Presentation Uploaded",
-                    "reference": "Slide 1",
-                    "text": fallback,
-                }
-            ],
-            "Presentation",
-        )
+        return "", [], "Presentation"
 
     return (
         cleaned,
@@ -436,7 +449,7 @@ def _extract_image_segments(
     )
     text = _run_ocr_on_bytes(data, mime_type=mime, gemini_client=gemini_client)
     if not text:
-        text = "Image material uploaded. Run OCR with Tesseract or configure GEMINI_API_KEY to extract text."
+        return "", [], "Image"
     return (
         text,
         [
@@ -454,7 +467,11 @@ def _extract_image_segments(
 def _extract_txt_segments(
     file_path: Path, lecture_id: int
 ) -> tuple[str, list[dict[str, Any]], str]:
-    raw_text = file_path.read_text(encoding="utf-8", errors="replace").strip()
+    return segment_transcript(file_path.read_text(encoding="utf-8", errors="replace"), lecture_id)
+
+
+def segment_transcript(text: str, lecture_id: int) -> tuple[str, list[dict[str, Any]], str]:
+    raw_text = text.replace("\r\n", "\n").strip()
     paragraphs = [p.strip() for p in raw_text.split("\n\n") if p.strip()]
     if not paragraphs and raw_text:
         paragraphs = [raw_text]
@@ -466,7 +483,7 @@ def _extract_txt_segments(
             "reference": f"Section {index}",
             "text": paragraph,
         }
-        for index, paragraph in enumerate(paragraphs[:100], start=1)
+        for index, paragraph in enumerate(paragraphs, start=1)
     ]
     word_count = len(raw_text.split())
     est_minutes = max(1, round(word_count / 180)) if word_count else 1
@@ -536,7 +553,8 @@ def _extract_keyframes_with_ffmpeg(
     video_path: Path,
     out_dir: Path,
     ffmpeg_bin: str,
-    max_frames: int = 4,
+    max_frames: int = 24,
+    spacing: int = 30,
 ) -> list[Path]:
     """Sample periodic keyframes from a lecture video for slide/board OCR."""
     pattern = out_dir / "frame_%03d.png"
@@ -548,7 +566,7 @@ def _extract_keyframes_with_ffmpeg(
                 "-i",
                 str(video_path),
                 "-vf",
-                "fps=1/30",
+                f"fps=1/{spacing}:start_time=0",
                 "-frames:v",
                 str(max_frames),
                 str(pattern),
@@ -655,7 +673,7 @@ def _extract_audio_or_video_segments(
 ) -> tuple[str, list[dict[str, Any]], str]:
     probed_duration = _probe_media_duration(file_path)
     ffmpeg_bin = _resolve_binary(settings.FFMPEG_PATH, ("ffmpeg",))
-    has_gemini = gemini_client is not None or bool(settings.GEMINI_API_KEY.strip())
+    has_gemini = gemini_client is not False and (gemini_client is not None or bool(settings.GEMINI_API_KEY.strip()))
 
     transcript_text = ""
     segments: list[dict[str, Any]] = []
@@ -696,8 +714,11 @@ def _extract_audio_or_video_segments(
         if source_type == "video" and ffmpeg_bin:
             frames_dir = tmp_dir / "frames"
             frames_dir.mkdir(exist_ok=True)
+            seconds = (int(probed_duration.split()[0]) * 60
+                       if probed_duration and probed_duration.endswith(" min") else 0)
+            spacing = max(30, (seconds + 23) // 24)
             keyframes = _extract_keyframes_with_ffmpeg(
-                file_path, frames_dir, ffmpeg_bin
+                file_path, frames_dir, ffmpeg_bin, spacing=spacing
             )
             for idx, frame_path in enumerate(keyframes, start=1):
                 frame_text = _run_ocr_on_bytes(
@@ -706,7 +727,7 @@ def _extract_audio_or_video_segments(
                     gemini_client=gemini_client,
                 )
                 if frame_text and frame_text not in transcript_text:
-                    timestamp_ref = _format_timestamp((idx - 1) * 30)
+                    timestamp_ref = _format_timestamp((idx - 1) * spacing)
                     segments.append(
                         {
                             "id": f"{lecture_id}-vf{idx}",
@@ -727,29 +748,7 @@ def _extract_audio_or_video_segments(
         )
         return transcript_text, segments, final_duration
 
-    label = (
-        "Video Recording Uploaded"
-        if source_type == "video"
-        else "Audio Recording Uploaded"
-    )
-    fallback_duration = duration or (
-        "Video uploaded" if source_type == "video" else "Audio uploaded"
-    )
-    return (
-        "",
-        [
-            {
-                "id": f"{lecture_id}-a1",
-                "label": label,
-                "reference": "00:00",
-                "text": (
-                    "Recording stored. Install Whisper CLI or configure GEMINI_API_KEY "
-                    "to transcribe speech into timestamped lecture segments."
-                ),
-            }
-        ],
-        fallback_duration,
-    )
+    return "", [], duration or "Recording"
 
 
 def extract_lecture_content(

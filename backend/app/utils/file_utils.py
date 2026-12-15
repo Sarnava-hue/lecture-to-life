@@ -1,10 +1,12 @@
 import hashlib
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
 import aiofiles
 from fastapi import HTTPException, UploadFile, status
+from PIL import Image
 
 from app.core.config import settings
 
@@ -230,6 +232,21 @@ async def save_validated_upload(
                 hasher.update(chunk)
                 await output.write(chunk)
 
+        if spec.extension in {".docx", ".pptx"}:
+            try:
+                with zipfile.ZipFile(destination) as archive:
+                    entries = archive.infolist()
+                    if len(entries) > 5000 or sum(item.file_size for item in entries) > settings.MAX_EXPANDED_MB * 1024**2:
+                        raise HTTPException(413, "Expanded document is too large. Split it into smaller files.")
+            except zipfile.BadZipFile as exc:
+                raise HTTPException(400, "Could not read this Office file.") from exc
+        if spec.extension in {".jpg", ".jpeg", ".png"}:
+            try:
+                with Image.open(destination) as image:
+                    if image.width * image.height > 40_000_000:
+                        raise HTTPException(413, "Image dimensions are too large. Resize to under 40 megapixels.")
+            except (OSError, Image.DecompressionBombError) as exc:
+                raise HTTPException(400, "Could not read this image. Try resizing it.") from exc
         if total_bytes == 0:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,

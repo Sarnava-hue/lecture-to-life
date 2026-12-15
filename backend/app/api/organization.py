@@ -1,7 +1,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_current_user
@@ -22,6 +22,7 @@ from app.schemas.organization import (
     TagCreate,
     TagResponse,
 )
+from app.services import tag_service
 
 router = APIRouter(
     prefix="/api/v1",
@@ -128,6 +129,9 @@ def update_subject(
                 detail="Subject with this name already exists.",
             )
         subject.name = cleaned
+        db.execute(update(Document).where(
+            Document.user_id == current_user.id, Document.subject_id == subject.id
+        ).values(subject=cleaned))
     if payload.color is not None:
         subject.color = payload.color.strip() or "#4f46e5"
     if payload.description is not None:
@@ -457,20 +461,14 @@ def create_tag(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    existing = db.scalar(
-        select(Tag).where(
-            Tag.user_id == current_user.id,
-            func.lower(Tag.name) == payload.name.lower(),
-        )
-    )
-    if existing is not None:
+    if tag_service.key(payload.name) in tag_service.user_tags(db, current_user.id):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Tag already exists.",
         )
     tag = Tag(
         user_id=current_user.id,
-        name=payload.name,
+        name=tag_service.label(payload.name),
         color=payload.color.strip(),
     )
     db.add(tag)

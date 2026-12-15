@@ -1,0 +1,176 @@
+// Run against an isolated local stack with Playwright Core and Chrome.
+const assert = require("node:assert/strict");
+const { chromium } = require("playwright-core");
+
+(async () => {
+  const base = process.env.STUDY_TEST_URL || "http://127.0.0.1:18762";
+  assert(["127.0.0.1", "localhost"].includes(new URL(base).hostname));
+  const browser = await chromium.launch({ channel: "chrome", headless: true });
+  const page = await browser.newPage({ viewport: { width: 1366, height: 850 } });
+  const errors = [];
+  page.on("pageerror", err => errors.push(err.message));
+  page.on("response", res => {
+    if (res.status() >= 400 && res.url().includes("/api/v1/")) {
+      errors.push(res.status() + " " + new URL(res.url()).pathname);
+    }
+  });
+  const button = name => page.getByRole("button", { name, exact: typeof name === "string" }).first();
+  const go = path => page.goto(base + path, { waitUntil: "domcontentloaded" });
+  page.setDefaultTimeout(15000);
+  try {
+    await go("/register");
+    await page.waitForLoadState("networkidle");
+    const credentials = ["Course Tester", "synthetic" + Date.now() + "@example.com", "StudyExample123", "StudyExample123"];
+    for (const [idx, value] of credentials.entries()) await page.locator("form input").nth(idx).fill(value);
+    await page.locator("form button[type=submit]").click();
+    await page.waitForURL("**/dashboard");
+    await page.getByText(/Try a sample/i).first().waitFor();
+    await page.reload();
+    await page.getByText(/Try a sample/i).first().waitFor();
+    assert.equal(await page.evaluate(() => Object.keys(localStorage).some(k => k.includes("token"))), false);
+    console.log("Registration and reload passed");
+    await go("/lectures/upload");
+    await page.locator("input[type=file]").setInputFiles({
+      name: "The Water Cycle.txt", mimeType: "text/plain",
+      buffer: Buffer.from("Evaporation transfers water from the ocean to the atmosphere.\n\nCondensation forms droplets in the atmosphere.\n\nPrecipitation returns water to the ground.\n\nThe ocean receives water from streams.")
+    });
+    const readyJob = process.env.STUDY_EXPECT_WORKER
+      ? page.waitForResponse(async res => {
+          if (!res.ok() || !/\/lectures\/\d+\/status$/.test(res.url())) return false;
+          const job = await res.json();
+          return job.status === "ready" && job.queue_backend === process.env.STUDY_EXPECT_WORKER;
+        }, { timeout: 60000 })
+      : Promise.resolve();
+    await button("Start Processing").click();
+    await readyJob;
+    await page.getByText("Open study session").first().click({timeout: 60000});
+    await page.locator("#summary-level").selectOption("Advanced");
+    const id = new URL(page.url()).pathname.split("/").pop();
+    await go("/notes");
+    await button("Edit Note").click();
+    await page.locator("#edit-note-markdown").fill("Recall 4πr² and evaporation");
+    await button("Save Changes").click();
+    await button("Undo last edit").click();
+    await button("Undo last edit").waitFor({state: "hidden"});
+    await button("Edit Note").click();
+    assert.equal(await page.locator("#edit-note-markdown").inputValue(), "");
+    await page.locator("#edit-note-markdown").fill("Recall 4πr² and evaporation");
+    await button("Save Changes").click();
+    await button("Undo last edit").waitFor();
+    await page.reload();
+    await page.getByText(/Recall 4πr²/).first().waitFor();
+    console.log("Upload and persistent notes passed");
+    await go("/tutor?lectureId=" + id);
+    await page.locator("textarea").fill("What is evaporation?");
+    await button("Send message").click();
+    await page.locator('a[href*="#source-"]').first().click();
+    await page.waitForURL(/#source-/);
+    const ref = new URL(page.url()).hash;
+    await page.locator(ref).waitFor();
+    assert.match(await page.locator(ref).innerText(), /Evaporation/);
+    console.log("Grounded tutor link passed");
+    await go("/quizzes");
+    await button("Exam Mode").click();
+    await button(/^A\s/).click();
+    const save = page.waitForResponse(r => r.request().method() === "PATCH" && r.url().includes("/runs/") && r.ok());
+    await button(/^B\s/).click();
+    await save;
+    await page.waitForTimeout(500);
+    await page.reload();
+    await button(/Save & Next|Submit Exam/).waitFor();
+    assert(await button(/Save & Next|Submit Exam/).isEnabled());
+    for (let i = 0; i < 20; i++) {
+      await button(/^A\s/).click();
+      if (await button("Submit Exam").isVisible()) {
+        await button("Submit Exam").click();
+        break;
+      }
+      await button("Save & Next").click();
+    }
+    await page.getByText("Answer Breakdown").waitFor();
+    console.log("Resume and submission passed");
+    await go("/flashcards?lectureId=" + id);
+    await button("Reveal Answer").click();
+    const rated = page.waitForResponse(r => r.url().endsWith("/review") && r.ok());
+    await button(/3\. Good/).click();
+    await rated;
+    await button("Reveal Answer").waitFor();
+    await go("/lectures/" + id);
+    const rerun = page.waitForResponse(r => r.url().endsWith("/reprocess") && r.ok());
+    await button("Reprocess").click();
+    await rerun;
+    await page.locator("#summary-level").waitFor({timeout: 60000});
+    await go("/notes");
+    await page.getByText(/Recall 4πr²/).first().waitFor();
+    console.log("Card review and preservation after reprocessing passed");
+    await go("/progress");
+    await page.getByText("Recall after a day").waitFor();
+    await go("/settings");
+    await page.getByRole("tab", {name: /security & sessions/i}).click();
+    const download = page.waitForEvent("download");
+    await button("Download private ZIP").click();
+    const archive = await download;
+    assert.equal(await archive.failure(), null);
+    assert.match(archive.suggestedFilename(), /\.zip$/);
+    console.log("Study archive download passed");
+    await page.setViewportSize({width: 375, height: 812});
+    for (const route of ["/dashboard", "/flashcards", "/tutor", "/notes", "/planner", "/progress"]) {
+      await go(route);
+      await page.locator("main h1").first().waitFor();
+      await page.waitForTimeout(400);
+      const width = await page.evaluate(() => document.documentElement.scrollWidth);
+      assert(width <= 375, route + " overflows at " + width);
+    }
+    await go("/materials");
+    await button("Delete").click();
+    const removed = page.waitForResponse(r => r.request().method() === "DELETE" &&
+      r.url().endsWith("/lectures/" + id) && r.status() === 204);
+    await page.getByRole("dialog").getByRole("button", {name: "Delete", exact: true}).click();
+    await removed;
+    console.log("Synthetic material deletion passed");
+    await page.setViewportSize({width: 1000, height: 820});
+    await go("/lectures/upload");
+    const png = await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 480;
+      canvas.height = 270;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "white";
+      ctx.fillRect(0, 0, 480, 270);
+      ctx.fillStyle = "navy";
+      ctx.fillRect(120, 60, 240, 150);
+      return canvas.toDataURL().split(",")[1];
+    });
+    await page.locator("input[type=file]").setInputFiles({
+      name: "Shape.png", mimeType: "image/png", buffer: Buffer.from(png, "base64"),
+    });
+    const uploaded = page.waitForResponse(r => r.url().endsWith("/lectures/upload") && r.status() === 201);
+    await button("Start Processing").click();
+    const imageId = (await (await uploaded).json()).lecture_id;
+    await button("Retry").waitFor({timeout: 60000});
+    await page.getByRole("link", {name: "Open lecture or provide a transcript"}).click();
+    await page.waitForURL("**/lectures/" + imageId);
+    await page.getByText(/Supply a transcript/).click();
+    await page.getByLabel("Corrected lecture transcript").fill("A rectangle has four right angles and two pairs of parallel sides.");
+    await button("Process transcript").click();
+    await page.locator("#summary-level").waitFor({timeout: 60000});
+    await button("Preview").click();
+    await button("Add practice label").click();
+    await page.getByLabel("Text prompt").fill("What is the shape?");
+    await page.getByLabel("Hidden answer").fill("Rectangle");
+    await button("Save label").click();
+    await button("Reveal 1").waitFor();
+    await page.reload();
+    await button("Preview").click();
+    await button("Reveal 1").click();
+    await page.getByText("Rectangle", {exact:true}).first().waitFor();
+    console.log("Recovery from unreadable image, transcript and saved diagram practice passed");
+    assert.deepEqual(errors, []);
+    console.log("Mobile width and browser error checks passed");
+  } catch (error) {
+    console.error(page.url(), errors, (await page.locator("body").innerText()).slice(-800));
+    throw error;
+  } finally {
+    await browser.close();
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });

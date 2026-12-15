@@ -30,12 +30,13 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
-import { extractApiErrorMessage, isMockModeEnabled } from "@/lib/api-client";
+import { apiClient, extractApiErrorMessage, isMockModeEnabled } from "@/lib/api-client";
 import {
   fetchCourses,
   fetchFolders,
   fetchSubjects,
   pollLectureStatus,
+  reprocessLecture,
   uploadLecture,
 } from "@/lib/services/study-service";
 import type {
@@ -49,6 +50,7 @@ type ItemStatus =
   | "idle"
   | "uploading"
   | "processing"
+  | "watching"
   | "success"
   | "duplicate"
   | "error";
@@ -155,6 +157,10 @@ export default function LectureUploader() {
     "quiz",
     "conceptMap",
   ]);
+  const [capabilities, setCapabilities] = useState<{extensions: string[]; maxMB: number; cloud: boolean; speech: boolean; video: boolean; ocr: boolean; maxPages: number}>();
+  useEffect(() => {
+    if (!mockMode) void apiClient.get("/api/v1/lectures/capabilities").then(r => setCapabilities(r.data)).catch(() => {});
+  }, [mockMode]);
   const [isDragging, setIsDragging] = useState(false);
   const [validationError, setValidationError] = useState("");
 
@@ -198,6 +204,7 @@ export default function LectureUploader() {
   }, [mockMode]);
 
   function isSupportedFile(selectedFile: File): boolean {
+    if (capabilities) return capabilities.extensions.some(ext => selectedFile.name.toLowerCase().endsWith(ext));
     if (selectedFile.type && ALLOWED_TYPES.includes(selectedFile.type)) {
       return true;
     }
@@ -212,8 +219,11 @@ export default function LectureUploader() {
     if (selectedFile.size === 0) {
       return `"${selectedFile.name}" is empty.`;
     }
-    if (selectedFile.size > MAX_FILE_SIZE) {
-      return `"${selectedFile.name}" exceeds the 100 MB limit.`;
+    if (capabilities && !capabilities.cloud && !capabilities.speech && /\.(wav|mp3|m4a)$/i.test(selectedFile.name)) {
+      return "Speech recognition is unavailable. Upload a text transcript instead.";
+    }
+    if (selectedFile.size > (capabilities ? capabilities.maxMB * 1024 * 1024 : MAX_FILE_SIZE)) {
+      return `"${selectedFile.name}" exceeds the ${capabilities?.maxMB ?? 100} MB limit.`;
     }
     return null;
   }
@@ -326,7 +336,7 @@ export default function LectureUploader() {
       subject.trim() || selectedSubjectObj?.name || "General";
 
     try {
-      const uploadRes = await uploadLecture(
+      const uploadRes = item.lectureId ? await reprocessLecture(item.lectureId) : await uploadLecture(
         item.file,
         {
           title: item.title.trim(),
@@ -348,7 +358,7 @@ export default function LectureUploader() {
         lectureId: uploadRes.lecture_id,
         status: "processing",
         stage: uploadRes.status === "pending" ? "queued" : "processing",
-        progress: 88,
+        progress: 0,
       });
 
       const finalStatus = await pollLectureStatus(uploadRes.lecture_id, {
@@ -373,6 +383,10 @@ export default function LectureUploader() {
         return;
       }
 
+      if (finalStatus.status !== "ready") {
+        updateItem(item.localId, { status: "watching" });
+        return;
+      }
       updateItem(item.localId, {
         progress: 100,
         status: "success",
@@ -404,15 +418,13 @@ export default function LectureUploader() {
       setValidationError("Please select at least one material file.");
       return;
     }
-    if (selectedTargets.length === 0) {
-      setValidationError("Select at least one resource type to generate.");
-      return;
-    }
 
     const pending = queue.filter((item) => item.status === "idle");
-    for (const item of pending) {
-      await processSingleItem(item, false);
+    async function consumeQueue() {
+      let item;
+      while ((item = pending.shift())) await processSingleItem(item);
     }
+    await Promise.all([consumeQueue(), consumeQueue(), consumeQueue()]);
   }
 
   const hasIdleItems = queue.some((item) => item.status === "idle");
@@ -455,7 +467,7 @@ export default function LectureUploader() {
         </p>
 
         <p className="mt-3 text-xs text-muted-foreground">
-          PDF, DOCX, TXT, PPTX, PPT · Images (PNG, JPG, JPEG) · Audio/Video (MP3, WAV, M4A, MP4, MOV, WEBM) · Max 100 MB each
+          PDF, DOCX, TXT, PPTX, PPT · Images (PNG, JPG, JPEG) · Audio/Video (MP3, WAV, M4A, MP4, MOV, WEBM) · Max {capabilities?.maxMB ?? 100} MB each
         </p>
       </div>
 
@@ -463,11 +475,17 @@ export default function LectureUploader() {
         ref={inputRef}
         type="file"
         multiple
-        accept=".pdf,.docx,.txt,.pptx,.ppt,.png,.jpg,.jpeg,.mp3,.wav,.m4a,.mp4,.mov,.webm"
+        accept={(capabilities?.extensions ?? ALLOWED_EXTENSIONS).join(",")}
         onChange={handleInputChange}
         className="hidden"
       />
 
+      <aside className="rounded-xl border bg-muted/20 p-4 text-sm leading-6">
+        {capabilities ? <>
+          <p>{capabilities.cloud ? "Gemini may receive recordings, excerpts and questions for transcription, generation and retrieval. Upload only material you have permission to process. You can turn on local-only processing in Settings before uploading." : "Local processing uses source excerpts. Gemini is off for this session."}</p>
+          <p>PDF limit {capabilities.maxPages} pages · Speech {capabilities.speech || capabilities.cloud ? "available" : "unavailable"} · Video frames {capabilities.video ? "available" : "unavailable"} · OCR {capabilities.ocr || capabilities.cloud ? "available" : "unavailable"}</p>
+        </> : <p>When cloud AI is enabled, source material may be sent to Gemini. Only upload material you have permission to process.</p>}
+      </aside>
       {validationError && (
         <div
           role="alert"
@@ -527,7 +545,12 @@ export default function LectureUploader() {
                     <select
                       id="upload-subject-select"
                       value={subjectId}
-                      onChange={(e) => setSubjectId(e.target.value)}
+                      onChange={(e) => {
+                        const nextId = e.target.value;
+                        setSubjectId(nextId);
+                        if (courses.some(c => c.id === courseId && c.subjectId && c.subjectId !== nextId)) setCourseId("");
+                        if (folders.some(f => f.id === folderId && f.subjectId && f.subjectId !== nextId)) setFolderId("");
+                      }}
                       className="h-9 w-full rounded-lg border border-border bg-background px-2.5 text-sm"
                     >
                       <option value="">None (use name)</option>
@@ -555,7 +578,7 @@ export default function LectureUploader() {
                       className="h-9 w-full rounded-lg border border-border bg-background px-2.5 text-sm"
                     >
                       <option value="">No course</option>
-                      {courses.map((c) => (
+                      {courses.filter(c => !subjectId || !c.subjectId || c.subjectId === subjectId).map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.code ? `${c.code} · ${c.title}` : c.title}
                         </option>
@@ -579,7 +602,7 @@ export default function LectureUploader() {
                       className="h-9 w-full rounded-lg border border-border bg-background px-2.5 text-sm"
                     >
                       <option value="">Root library</option>
-                      {folders.map((f) => (
+                      {folders.filter(f => !subjectId || !f.subjectId || f.subjectId === subjectId).map((f) => (
                         <option key={f.id} value={f.id}>
                           {f.name}
                         </option>
@@ -594,15 +617,19 @@ export default function LectureUploader() {
               <span className="block text-xs font-medium text-foreground">
                 Generate study materials
               </span>
+              <p className="text-xs text-muted-foreground">
+                Summary also creates a notebook. Clear all choices for searchable text only.
+              </p>
               <div className="flex flex-wrap gap-2">
-                {GENERATION_OPTIONS.map((option) => {
+              {GENERATION_OPTIONS.map((option) => {
                   const active = selectedTargets.includes(option.id);
                   return (
                     <button
                       key={option.id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => toggleTarget(option.id)}
-                      className="rounded-full outline-none"
+                      className="rounded-full focus-visible:ring-2 focus-visible:ring-primary"
                     >
                       <Badge
                         variant={active ? "default" : "outline"}
@@ -689,7 +716,7 @@ export default function LectureUploader() {
                       {(item.status === "uploading" ||
                         item.status === "processing") && (
                         <div className="space-y-2">
-                          <Progress value={item.progress} />
+                          <Progress aria-label={item.title} value={item.progress} />
                           <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
                             <Loader2 size={13} className="animate-spin text-primary" />
                             {item.status === "uploading"
@@ -740,6 +767,11 @@ export default function LectureUploader() {
                       {item.status === "error" && (
                         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-2.5 text-xs text-destructive">
                           <span>{item.error}</span>
+                          {item.lectureId && (
+                            <Link className="font-medium underline" href={`/lectures/${item.lectureId}`}>
+                              Open lecture or provide a transcript
+                            </Link>
+                          )}
                           <Button
                             type="button"
                             size="xs"
@@ -752,6 +784,11 @@ export default function LectureUploader() {
                         </div>
                       )}
 
+                      {item.status === "watching" && item.lectureId && (
+                        <Link role="status" className="text-primary underline" href={`/lectures/${item.lectureId}`}>
+                          Processing continues in your library. Check status
+                        </Link>
+                      )}
                       {item.status === "success" && item.lectureId && (
                         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-emerald-500/10 p-2.5 text-xs text-emerald-700 dark:text-emerald-300">
                           <span className="flex items-center gap-1.5 font-medium">

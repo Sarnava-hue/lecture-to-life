@@ -1,0 +1,36 @@
+name: Browser study journey
+on: [pull_request, workflow_dispatch]
+jobs:
+  study:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ENVIRONMENT: test
+      GEMINI_API_KEY: ""
+      NEXT_PUBLIC_USE_MOCK_DATA: "false"
+      NEXT_PUBLIC_API_URL: http://127.0.0.1:8000
+      STUDY_TEST_URL: http://127.0.0.1:3000
+      STUDY_EXPECT_WORKER: celery
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Start PostgreSQL, Redis, API and worker
+        run: |
+          mkdir -p backend/storage/lectures
+          sudo chown -R 1000:1000 backend/storage
+          docker compose up --build -d --wait --wait-timeout 180
+          docker compose exec -T db psql -U postgres -d lecture_to_life -c "CREATE EXTENSION IF NOT EXISTS vector"
+          docker compose exec -T backend alembic check
+      - name: Run the production client with synthetic coursework
+        run: |
+          npm --prefix frontend ci
+          npm --prefix frontend run build
+          npm --prefix frontend run start -- -H 127.0.0.1 -p 3000 &
+          npm install --prefix "$RUNNER_TEMP/journey" --no-save playwright-core@1.56.1
+          curl --retry 20 --retry-connrefused --retry-delay 2 -fsS http://127.0.0.1:3000/ > /dev/null
+          NODE_PATH="$RUNNER_TEMP/journey/node_modules" node scripts/study-smoke.cjs
+      - name: Stop isolated stack
+        if: always()
+        run: docker compose down

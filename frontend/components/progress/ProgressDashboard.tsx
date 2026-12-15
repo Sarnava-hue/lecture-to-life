@@ -91,6 +91,7 @@ export default function ProgressDashboard() {
   }, [mockMode]);
 
   const weeklyStudy = analytics?.weeklyStudy ?? [];
+  const recall = analytics?.delayedRecall;
   const quizTrend = analytics?.quizTrend ?? [];
   const subjectMastery = analytics?.subjectMastery ?? [];
 
@@ -115,7 +116,9 @@ export default function ProgressDashboard() {
           Learning Progress
         </h1>
         <p className="mt-1.5 text-muted-foreground">
-          Monitor study consistency, quiz accuracy, and mastery across your courses.
+          Study minutes count focused study after a click, scroll, or keystroke. Timing pauses after a minute of inactivity.
+          Uploads and planned minutes do not count. Quiz accuracy averages submitted attempts.
+          Subject mastery combines the latest score on each quiz with reviewed cards.
         </p>
       </div>
 
@@ -154,7 +157,7 @@ export default function ProgressDashboard() {
             <StatCard
               title="Latest Quiz Score"
               value={latestQuizScore}
-              description={`${quizTrend.length} completed attempt(s)`}
+              description={`${analytics?.totalQuizAttempts ?? quizTrend.length} completed attempts`}
               icon={Award}
               href="/quizzes"
             />
@@ -213,7 +216,7 @@ export default function ProgressDashboard() {
                   Quiz Accuracy Trend
                 </CardTitle>
                 <CardDescription>
-                  Score progression across your recent practice quizzes.
+                  Up to 20 recent scores, including retries. Questions and difficulty may differ.
                 </CardDescription>
               </CardHeader>
 
@@ -241,9 +244,33 @@ export default function ProgressDashboard() {
                     <div className="h-full w-full animate-pulse rounded-xl bg-muted/50" />
                   )}
                 </div>
+                <details className="mt-3 text-sm">
+                  <summary className="cursor-pointer font-medium">Read chart values</summary>
+                  <ul className="mt-2 space-y-1">
+                    {weeklyStudy.map(day => <li key={day.day}>{day.day} · {day.minutes} minutes · {day.cards} cards</li>)}
+                    {quizTrend.map(point => <li key={point.attempt}>{point.attempt} · {point.score}%</li>)}
+                  </ul>
+                </details>
               </CardContent>
             </Card>
           </div>
+
+          <Card className="rounded-2xl py-5 shadow-sm">
+            <CardHeader className="px-5">
+              <CardTitle className="text-base">Recall after a day</CardTitle>
+              <CardDescription>
+                Compare your first score on each quiz with your first retry after at least 24 hours.
+                Each quiz counts once. Familiar questions can make a retry easier.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="px-5 text-sm">
+              {recall?.quizzes ? (
+                <p>Across {recall.quizzes} {recall.quizzes === 1 ? "quiz" : "quizzes"}, you averaged{" "}
+                  <strong>{recall.first}%</strong> on the first try and <strong>{recall.later}%</strong> on the delayed retry.
+                </p>
+              ) : <p>Retake a completed quiz after a day to see your comparison.</p>}
+            </CardContent>
+          </Card>
 
           <Card className="rounded-2xl py-5 shadow-sm">
             <CardHeader className="px-5">
@@ -273,11 +300,14 @@ export default function ProgressDashboard() {
                         </Badge>
                       </div>
                       <span className="font-semibold text-primary">
-                        {item.mastery}%
+                        {item.observations === 0 ? "Unassessed" : `${item.mastery}%`}
                       </span>
                     </div>
 
-                    <Progress value={item.mastery} />
+                    {item.observations !== 0 && <Progress aria-label={`${item.subject} mastery`} value={item.mastery} />}
+                    {!!item.observations && <p className="text-xs text-muted-foreground">
+                      Based on {item.observations} {item.observations === 1 ? "reviewed card or quiz" : "reviewed cards and quizzes"}.
+                    </p>}
                   </div>
                 ))
               )}
@@ -298,7 +328,7 @@ export default function ProgressDashboard() {
             <CardContent className="space-y-3 px-5">
               {!analytics?.weakAreas || analytics.weakAreas.length === 0 ? (
                 <p className="text-sm text-muted-foreground">
-                  No weak areas detected yet — great work! Attempt quizzes and review flashcards to track blind spots.
+                  No weak areas flagged. Complete a quiz or review cards to check your recall.
                 </p>
               ) : (
                 <div className="grid gap-3 md:grid-cols-2">

@@ -12,6 +12,11 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
     name: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
+    pending_email: Mapped[str | None] = mapped_column(String(255))
+    email_code_hash: Mapped[str | None] = mapped_column(String(64))
+    email_code_expires: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    local_only: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    timezone_name: Mapped[str] = mapped_column(String(64), default="UTC", server_default="UTC")
     email: Mapped[str] = mapped_column(
         String(255),
         unique=True,

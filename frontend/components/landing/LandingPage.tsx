@@ -1,5 +1,7 @@
 "use client";
 
+import SampleLesson from "@/components/lectures/SampleLesson";
+
 import { useSyncExternalStore } from "react";
 import Link from "next/link";
 import {
@@ -31,7 +33,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { getAccessToken } from "@/lib/api-client";
+import { hasBrowserSession } from "@/lib/api-client";
 
 const emptySubscribe = () => () => {};
 
@@ -58,7 +60,7 @@ function subscribeAuthChange(callback: () => void): () => void {
 }
 
 function getSessionSnapshot(): boolean {
-  return Boolean(getAccessToken());
+  return Boolean(hasBrowserSession());
 }
 
 const modules = [
@@ -346,6 +348,7 @@ export default function LandingPage() {
           </div>
         </section>
 
+        <SampleLesson />
         <section id="modules" className="mx-auto max-w-6xl px-4 py-16 sm:px-6 md:py-20">
           <div className="max-w-2xl">
             <p className="text-xs font-semibold uppercase tracking-wider text-primary">

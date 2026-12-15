@@ -22,7 +22,7 @@ import {
 } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { extractApiErrorMessage } from "@/lib/api-client";
-import { fetchLectures, regenerateMindMap } from "@/lib/services/study-service";
+import { fetchLectureById, fetchLectures, regenerateMindMap } from "@/lib/services/study-service";
 import type { Lecture } from "@/types/study";
 
 export default function MindMapsPage() {
@@ -72,6 +72,15 @@ export default function MindMapsPage() {
     () => lectures.find((l) => l.id === selectedId) ?? lectures[0] ?? null,
     [lectures, selectedId]
   );
+
+  useEffect(() => {
+    if (!selectedId) return;
+    let active = true;
+    void fetchLectureById(selectedId).then(detail => {
+      if (active && detail) setLectures(rows => rows.map(row => row.id === detail.id ? detail : row));
+    }).catch(error => { if (active) setError(extractApiErrorMessage(error).message); });
+    return () => { active = false; };
+  }, [selectedId]);
 
   async function handleRegenerateMap() {
     if (!activeLecture || regenerating) {
@@ -133,7 +142,7 @@ export default function MindMapsPage() {
           className="h-10 rounded-xl px-4 text-sm font-semibold"
         >
           <Upload size={16} />
-          Generate New Map
+          Upload Lecture for Map
         </Button>
       </div>
 

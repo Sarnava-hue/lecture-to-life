@@ -27,7 +27,9 @@ def upgrade() -> None:
         ),
     )
 
-    # 2. Give existing records a placeholder path.
+    if "legacy_path" in {c["name"] for c in sa.inspect(op.get_bind()).get_columns("documents")}:
+        op.execute("UPDATE documents SET storage_path = legacy_path")
+        op.drop_column("documents", "legacy_path")
     op.execute(
         sa.text(
             """
@@ -48,4 +50,4 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_column("documents", "storage_path")
+    op.alter_column("documents", "storage_path", new_column_name="legacy_path")

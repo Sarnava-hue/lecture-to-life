@@ -3,7 +3,7 @@ import {
   apiClient,
   clearAccessToken,
   dispatchWorkspaceEvent,
-  getRefreshToken,
+  getAccessToken,
   isMockModeEnabled,
   setAuthTokens,
 } from "@/lib/api-client";
@@ -123,7 +123,7 @@ export async function loginUser(payload: LoginRequest): Promise<AuthResponse> {
         email: payload.email,
       },
     };
-    setAuthTokens(mockAuth.access_token, mockAuth.refresh_token);
+    setAuthTokens(mockAuth.access_token);
     dispatchWorkspaceEvent("auth:updated");
     return mockAuth;
   }
@@ -133,7 +133,7 @@ export async function loginUser(payload: LoginRequest): Promise<AuthResponse> {
     payload
   );
   if (response.data.access_token) {
-    setAuthTokens(response.data.access_token, response.data.refresh_token);
+    setAuthTokens(response.data.access_token, response.data.session_id);
     dispatchWorkspaceEvent("auth:updated");
   }
   return response.data;
@@ -154,7 +154,7 @@ export async function registerUser(
         email: payload.email,
       },
     };
-    setAuthTokens(mockAuth.access_token, mockAuth.refresh_token);
+    setAuthTokens(mockAuth.access_token);
     dispatchWorkspaceEvent("auth:updated");
     return mockAuth;
   }
@@ -164,7 +164,7 @@ export async function registerUser(
     payload
   );
   if (response.data.access_token) {
-    setAuthTokens(response.data.access_token, response.data.refresh_token);
+    setAuthTokens(response.data.access_token, response.data.session_id);
     dispatchWorkspaceEvent("auth:updated");
   }
   return response.data;
@@ -173,10 +173,7 @@ export async function registerUser(
 export async function logoutUser(): Promise<void> {
   try {
     if (!isMockModeEnabled()) {
-      const refreshToken = getRefreshToken();
-      await apiClient.post(`${API_PREFIX}/auth/logout`, {
-        refresh_token: refreshToken,
-      });
+      await apiClient.post(`${API_PREFIX}/auth/logout`, {});
     }
   } catch {
     // Always clear client tokens even if server session already expired.
@@ -202,6 +199,28 @@ export async function fetchCurrentUser(): Promise<UserProfile> {
   }
   const response = await apiClient.get<UserProfile>(`${API_PREFIX}/auth/profile`);
   return response.data;
+}
+
+export async function downloadStudyArchive() {
+  const { data } = await apiClient.get<Blob>(`${API_PREFIX}/auth/export`, { responseType: "blob" });
+  const url = URL.createObjectURL(data);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "lecture-to-life.zip";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+export async function requestEmailChange(email: string, password: string) {
+  await apiClient.post(`${API_PREFIX}/auth/email/request`, { email, password });
+}
+
+export async function confirmEmailChange(code: string) {
+  const result = await apiClient.post<UserProfile>(`${API_PREFIX}/auth/email/confirm`, { code });
+  dispatchWorkspaceEvent("auth:updated");
+  return result.data;
 }
 
 export async function updateUserProfile(
@@ -288,16 +307,32 @@ export async function logoutAllSessions(
   return response.data;
 }
 
+const inFlight = new Map<string, Promise<unknown>>();
+function sharedRead<T>(resource: string, load: () => Promise<T>): Promise<T> {
+  const key = JSON.stringify([resource, getAccessToken()]);
+  const pending = inFlight.get(key);
+  if (pending) return pending as Promise<T>;
+  const read = load().finally(() => { if (inFlight.get(key) === read) inFlight.delete(key); });
+  inFlight.set(key, read);
+  return read;
+}
+
 export async function fetchLectures(
   filters?: LectureFilterParams
 ): Promise<Lecture[]> {
   if (isMockModeEnabled()) {
     return lecturesData;
   }
-  const response = await apiClient.get<Lecture[]>(`${API_PREFIX}/lectures`, {
-    params: filters,
+  return sharedRead("library" + JSON.stringify(filters), async () => {
+    const rows = new Map<string, Lecture>();
+    for (let offset = 0; ; offset += 100) {
+      const {data} = await apiClient.get<Lecture[]>(`${API_PREFIX}/lectures`, {
+        params: { ...filters, compact: true, limit: 100, offset },
+      });
+      for (const item of data) rows.set(item.id, item);
+      if (data.length < 100) return Array.from(rows.values());
+    }
   });
-  return response.data;
 }
 
 export async function updateLecture(
@@ -323,11 +358,11 @@ export async function updateLecture(
 }
 
 export async function fetchLecturePreviewBlob(
-  lectureId: string
+  lectureId: string, signal?: AbortSignal
 ): Promise<{ blobUrl: string; contentType: string }> {
   const response = await apiClient.get<Blob>(
     `${API_PREFIX}/lectures/${lectureId}/preview`,
-    { responseType: "blob" }
+    { responseType: "blob", signal }
   );
   const contentType =
     String(response.headers?.["content-type"] ?? "") ||
@@ -399,6 +434,7 @@ export async function uploadLecture(
     formData,
     {
       headers: { "Content-Type": "multipart/form-data" },
+      timeout: 300_000,
       signal: options?.signal,
       onUploadProgress: (progressEvent) => {
         if (progressEvent.total && progressEvent.total > 0) {
@@ -417,7 +453,8 @@ export async function uploadLecture(
 
 export async function reprocessLecture(
   lectureId: string,
-  targets?: GenerationTarget[]
+  targets?: GenerationTarget[],
+  transcript?: string | null
 ): Promise<UploadLectureResponse> {
   if (isMockModeEnabled()) {
     return {
@@ -428,7 +465,7 @@ export async function reprocessLecture(
   }
   const response = await apiClient.post<UploadLectureResponse>(
     `${API_PREFIX}/lectures/${lectureId}/reprocess`,
-    targets ? { targets } : undefined
+    targets || transcript !== undefined ? { targets, transcript } : undefined
   );
   dispatchWorkspaceEvent("lectures:updated");
   return response.data;
@@ -521,6 +558,7 @@ export async function pollLectureStatus(
       response.data.status === "ready" ||
       response.data.status === "failed"
     ) {
+      dispatchWorkspaceEvent("lectures:updated");
       return response.data;
     }
 
@@ -541,6 +579,18 @@ export async function deleteLecture(lectureId: string): Promise<void> {
   dispatchWorkspaceEvent("lectures:updated");
 }
 
+async function studyPages<T extends {id:string}>(resource: string, filters: Record<string, unknown>) {
+  return sharedRead(resource + JSON.stringify(filters), async () => {
+    const rows = new Map<string,T>();
+    for (let offset = 0; ; offset += 100) {
+      const {data} = await apiClient.get<T[]>(`${API_PREFIX}/${resource}`, {params:{...filters, limit:100, offset}});
+      const initialSize = rows.size;
+      data.forEach(row => rows.set(row.id, row));
+      if (data.length < 100 || initialSize === rows.size) return Array.from(rows.values());
+    }
+  });
+}
+
 export async function fetchFlashcards(
   lectureId?: string
 ): Promise<Flashcard[]> {
@@ -549,11 +599,7 @@ export async function fetchFlashcards(
       ? flashcardsData.filter((c) => c.lectureId === lectureId)
       : flashcardsData;
   }
-  const response = await apiClient.get<Flashcard[]>(
-    `${API_PREFIX}/flashcards`,
-    { params: lectureId ? { lecture_id: lectureId } : undefined }
-  );
-  return response.data;
+  return studyPages<Flashcard>("flashcards", { lecture_id: lectureId });
 }
 
 export async function createFlashcard(
@@ -591,6 +637,7 @@ export async function reviewFlashcard(
     `${API_PREFIX}/flashcards/${payload.flashcardId}/review`,
     payload
   );
+  dispatchWorkspaceEvent("study:updated");
   return response.data;
 }
 
@@ -600,10 +647,7 @@ export async function fetchQuizzes(lectureId?: string): Promise<Quiz[]> {
       ? quizzesData.filter((q) => q.lectureId === lectureId)
       : quizzesData;
   }
-  const response = await apiClient.get<Quiz[]>(`${API_PREFIX}/quizzes`, {
-    params: lectureId ? { lecture_id: lectureId } : undefined,
-  });
-  return response.data;
+  return studyPages<Quiz>("quizzes", { lecture_id: lectureId });
 }
 
 export async function checkQuizQuestion(
@@ -633,6 +677,18 @@ export async function checkQuizQuestion(
     }
   );
   return response.data;
+}
+
+export async function beginQuiz(id: string, mode: "exam" | "practice") {
+  return (await apiClient.post<import("@/types/api").QuizRun>(
+    `${API_PREFIX}/quizzes/${id}/runs`, null, { params: { mode } }
+  )).data;
+}
+
+export async function saveQuizDraft(id: string, draft: import("@/types/api").QuizRun) {
+  return (await apiClient.patch<{version: number}>(
+    `${API_PREFIX}/quizzes/${id}/runs/${draft.runId}`, draft
+  )).data.version;
 }
 
 export async function submitQuizAttempt(
@@ -667,6 +723,7 @@ export async function submitQuizAttempt(
     `${API_PREFIX}/quizzes/${payload.quizId}/attempt`,
     payload
   );
+  dispatchWorkspaceEvent("study:updated");
   return response.data;
 }
 
@@ -726,8 +783,14 @@ export async function askTutor(
   return response.data;
 }
 
+export async function fetchThreads(lectureId: string) {
+  return (await apiClient.get<{ id: string; title: string }[]>(`${API_PREFIX}/tutor/threads`, {
+    params: { lecture_id: lectureId }
+  })).data;
+}
+
 export async function fetchTutorHistory(
-  lectureId?: string
+  lectureId?: string, threadId?: string
 ): Promise<TutorMessage[]> {
   if (isMockModeEnabled()) {
     return initialTutorMessages;
@@ -735,8 +798,7 @@ export async function fetchTutorHistory(
   const response = await apiClient.get<TutorMessage[]>(
     `${API_PREFIX}/tutor/history`,
     {
-      params:
-        lectureId && lectureId !== "all" ? { lecture_id: lectureId } : undefined,
+      params: { lecture_id: lectureId, thread_id: threadId },
     }
   );
   return response.data;
@@ -827,10 +889,9 @@ export async function fetchDashboardSummary(): Promise<DashboardSummaryResponse>
       subjectMastery: subjectMasteryData,
     };
   }
-  const response = await apiClient.get<DashboardSummaryResponse>(
-    `${API_PREFIX}/dashboard`
+  return sharedRead("dashboard", async () =>
+    (await apiClient.get<DashboardSummaryResponse>(`${API_PREFIX}/dashboard`)).data
   );
-  return response.data;
 }
 
 export async function fetchSubjects(): Promise<SubjectItem[]> {
@@ -989,13 +1050,7 @@ export async function fetchStudyNotes(params?: {
         n.summaryText.toLowerCase().includes(query)
     );
   }
-  const res = await apiClient.get<StudyNote[]>(`${API_PREFIX}/notes`, {
-    params: {
-      ...(params?.lectureId ? { lecture_id: params.lectureId } : {}),
-      ...(params?.q ? { q: params.q } : {}),
-    },
-  });
-  return res.data;
+  return studyPages<StudyNote>("notes", { lecture_id: params?.lectureId, q: params?.q });
 }
 
 export async function generateStudyNote(
@@ -1116,6 +1171,10 @@ export async function generateFlashcards(
   return response.data;
 }
 
+export async function deleteFlashcard(id: string) {
+  if (!isMockModeEnabled()) await apiClient.delete(`${API_PREFIX}/flashcards/${id}`);
+}
+
 export async function updateFlashcard(
   flashcardId: string,
   payload: UpdateFlashcardRequest
@@ -1129,6 +1188,7 @@ export async function updateFlashcard(
     `${API_PREFIX}/flashcards/${flashcardId}`,
     payload
   );
+  dispatchWorkspaceEvent("study:updated");
   return response.data;
 }
 

@@ -7,22 +7,32 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import settings
 from app.db.session import SessionLocal
-from app.models.document import Document
+from app.models.document import Document, LectureRevision
 from app.models.flashcard import Flashcard
 from app.models.lecture_chunk import LectureChunk
 from app.models.processing_job import ProcessingJob
 from app.models.quiz import Quiz, QuizQuestion
 from app.models.study_note import StudyNote
-from app.models.tutor import StudyActivityLog
 from app.models.user import User
+from app.schemas.study import study_level
+from app.services.assessment import validate_items
 from app.services.chunking_service import chunk_segments
-from app.services.extraction_service import extract_lecture_content
+from app.services.extraction_service import (
+    ExtractionLimit,
+    extract_lecture_content,
+    segment_transcript,
+)
 from app.services.gemini_service import (
     build_deterministic_study_note,
     embed_texts,
     generate_study_bundle,
+    sample_sections,
 )
 from app.utils.file_utils import resolve_safe_stored_path
+
+
+class UnreadableSource(ValueError):
+    """No educational content was extracted."""
 
 
 class RetryableProcessingError(Exception):
@@ -80,10 +90,16 @@ def _run_single_attempt(
     resolved_job_id = job_id
 
     with session_factory() as db:
-        document = db.get(Document, lecture_id)
+        document = db.get(Document, lecture_id, with_for_update=True)
         if document is None:
             return resolved_job_id
 
+        if job_id is not None:
+            latest = db.scalar(select(ProcessingJob).where(
+                ProcessingJob.document_id == lecture_id).order_by(ProcessingJob.id.desc()).limit(1))
+            if (latest is None or latest.id != job_id or latest.status != "pending"
+                    or (latest.attempts or 0) >= attempt):
+                return resolved_job_id
         job = _resolve_or_create_job(db, document, resolved_job_id)
         resolved_job_id = job.id
         now = datetime.now(timezone.utc)
@@ -91,6 +107,8 @@ def _run_single_attempt(
         document.progress = 15
         document.error_message = None
 
+        if (job.details or {}).get("localOnly") or db.scalar(select(User.local_only).where(User.id == document.user_id)):
+            gemini_client = False
         job.status = "processing"
         job.stage = "extracting"
         job.progress = 15
@@ -98,26 +116,44 @@ def _run_single_attempt(
         job.error_message = None
         if job.started_at is None:
             job.started_at = now
+        supplied = document.transcript_override
+        original_duration = document.duration
+        storage_path, source_type, mime = document.storage_path, document.source_type, document.content_type
         db.commit()
 
         try:
             file_path = resolve_safe_stored_path(
-                document.storage_path, upload_dir=base_upload_dir
+                storage_path, upload_dir=base_upload_dir
             )
             if file_path is None:
                 raise FileNotFoundError("Lecture file path could not be resolved.")
 
-            extracted_text, segments, duration = extract_lecture_content(
-                file_path=file_path,
-                source_type=document.source_type,
-                lecture_id=document.id,
-                content_type=document.content_type,
-                gemini_client=gemini_client,
-            )
+            if supplied:
+                extracted_text, segments, duration = segment_transcript(supplied, lecture_id)
+                if source_type in {"audio", "video"} and original_duration:
+                    duration = original_duration
+            else:
+                extracted_text, segments, duration = extract_lecture_content(
+                    file_path=file_path,
+                    source_type=source_type,
+                    lecture_id=lecture_id,
+                    content_type=mime,
+                    gemini_client=gemini_client,
+                )
 
-            document.extracted_text = extracted_text or None
-            document.segments = segments
-            document.duration = duration
+            if len(extracted_text) > settings.MAX_EXTRACTED_CHARS:
+                raise ExtractionLimit("Split this lecture into smaller files before processing.")
+            if not extracted_text.strip() or not any(seg.get("text", "").strip() for seg in segments):
+                raise UnreadableSource({
+                    "audio": "No speech extracted. Upload a transcript or enable transcription and retry.",
+                    "video": "No readable content. Supply captions or enable transcription and retry.",
+                    "image": "No readable text. Try a clearer scan or enable OCR.",
+                    "ppt": "Convert this legacy presentation to PPTX or PDF and upload it again.",
+                }.get(source_type, "No readable text. Try another file or enable OCR."))
+            document = db.get(Document, lecture_id, with_for_update=True, populate_existing=True)
+            job = db.get(ProcessingJob, resolved_job_id, populate_existing=True)
+            if not document or not job or job.status != "processing" or job.attempts != attempt:
+                return resolved_job_id
             document.progress = 40
 
             job.stage = "chunking"
@@ -126,17 +162,64 @@ def _run_single_attempt(
                 **(dict(job.details) if isinstance(job.details, dict) else {}),
                 "source_type": document.source_type,
                 "segment_count": len(segments),
+                "studentTranscript": bool(supplied),
                 "extracted_chars": len(extracted_text),
             }
             db.commit()
 
-            # Replace existing chunks cleanly so reprocessing never duplicates RAG index rows.
-            db.execute(
-                delete(LectureChunk).where(LectureChunk.document_id == document.id)
-            )
             raw_chunks = chunk_segments(segments)
             embeddings = embed_texts(
                 [c["text"] for c in raw_chunks], client=gemini_client
+            )
+            document = db.get(Document, lecture_id, with_for_update=True, populate_existing=True)
+            job = db.get(ProcessingJob, resolved_job_id, populate_existing=True)
+            if not document or not job or job.status != "processing" or job.attempts != attempt:
+                return resolved_job_id
+            document.progress = 70
+            job.stage = "generating"
+            job.progress = 70
+            db.commit()
+
+            owner = db.get(User, document.user_id)
+            explanation_level = (
+                study_level(owner.preferred_explanation_level) if owner else "Intermediate"
+            )
+            quiz_difficulty = (
+                owner.preferred_quiz_difficulty if owner else "Medium"
+            )
+
+            targets = list(document.targets if document.targets is not None else ["summary"])
+            title, subject = document.title or document.filename, document.subject or "General"
+            db.commit()
+            bundle = generate_study_bundle(
+                title=title,
+                subject=subject,
+                extracted_text=extracted_text,
+                segments=segments,
+                targets=targets,
+                explanation_level=explanation_level,
+                quiz_difficulty=quiz_difficulty,
+                client=gemini_client,
+            )
+
+            # Publish all content in a single transaction. A new job owns its own lease.
+            document = db.get(Document, lecture_id, with_for_update=True)
+            job = db.get(ProcessingJob, resolved_job_id, populate_existing=True)
+            if not document or not job or job.status != "processing" or job.attempts != attempt:
+                return resolved_job_id
+            if document.extracted_text:
+                db.add(LectureRevision(document_id=lecture_id, content={
+                    field: getattr(document, field) for field in (
+                        "extracted_text", "segments", "summary", "key_takeaways", "summary_variants",
+                        "concept_nodes", "concept_edges", "duration"
+                    )
+                }))
+            document.extracted_text = extracted_text
+            document.segments = segments
+            document.duration = duration
+            # Replace existing chunks cleanly so reprocessing never duplicates RAG index rows.
+            db.execute(
+                delete(LectureChunk).where(LectureChunk.document_id == document.id)
             )
             for chunk_data, vector in zip(raw_chunks, embeddings):
                 db.add(
@@ -152,44 +235,22 @@ def _run_single_attempt(
                     )
                 )
 
-            document.progress = 70
-            job.stage = "generating"
-            job.progress = 70
-            db.commit()
-
-            owner = db.get(User, document.user_id)
-            explanation_level = (
-                owner.preferred_explanation_level if owner else "Intermediate"
-            )
-            quiz_difficulty = (
-                owner.preferred_quiz_difficulty if owner else "Medium"
-            )
-
-            targets = list(document.targets or ["summary"])
-            bundle = generate_study_bundle(
-                title=document.title or document.filename,
-                subject=document.subject or "General",
-                extracted_text=extracted_text,
-                segments=segments,
-                targets=targets,
-                explanation_level=explanation_level,
-                quiz_difficulty=quiz_difficulty,
-                client=gemini_client,
-            )
 
             document.summary = (
                 bundle.summary
                 or (extracted_text[:400].strip() if extracted_text else "")
                 or f"Uploaded {document.source_type.upper()} file ready for study."
-            )
-            document.key_takeaways = list(bundle.key_takeaways)
-            document.concept_nodes = [n.model_dump() for n in bundle.concept_nodes]
-            document.concept_edges = [e.model_dump() for e in bundle.concept_edges]
+            ) if "summary" in targets else ""
+            document.key_takeaways = list(bundle.key_takeaways) if "summary" in targets else []
+            if "conceptMap" in targets and bundle.concept_nodes:
+                document.concept_nodes = [n.model_dump() for n in bundle.concept_nodes]
+                document.concept_edges = [e.model_dump() for e in bundle.concept_edges]
 
-            if "flashcards" in targets:
-                db.execute(
-                    delete(Flashcard).where(Flashcard.document_id == document.id)
-                )
+            # Existing cards and assessments are learner-owned, including generated ones.
+            # Re-indexing never resets their IDs, schedules or attempts.
+            if "flashcards" in targets and not db.scalar(
+                select(Flashcard.id).where(Flashcard.document_id == lecture_id).limit(1)
+            ):
                 for card in bundle.flashcards:
                     db.add(
                         Flashcard(
@@ -198,21 +259,18 @@ def _run_single_attempt(
                             front=card.front,
                             back=card.back,
                             hint=card.hint,
+                            source_ref=card.source_ref[:255],
                             mastery="new",
                             next_review_label="New card",
                         )
                     )
 
-            if "quiz" in targets and bundle.quiz and bundle.quiz.questions:
-                existing_quizzes = (
-                    db.query(Quiz)
-                    .filter(Quiz.document_id == document.id)
-                    .all()
-                )
-                for existing_quiz in existing_quizzes:
-                    db.delete(existing_quiz)
-                db.flush()
-
+            questions = validate_items(
+                [q.model_dump() for q in bundle.quiz.questions] if bundle.quiz else [],
+                {s["reference"] for s in segments if s.get("reference")},
+            )
+            if ("quiz" in targets and bundle.quiz and questions
+                    and not db.scalar(select(Quiz.id).where(Quiz.document_id == lecture_id).limit(1))):
                 quiz = Quiz(
                     user_id=document.user_id,
                     document_id=document.id,
@@ -222,29 +280,18 @@ def _run_single_attempt(
                 )
                 db.add(quiz)
                 db.flush()
-                for q_index, q in enumerate(bundle.quiz.questions):
-                    safe_correct = min(max(0, q.correct_index), len(q.options) - 1)
+                for q_index, q in enumerate(questions):
                     db.add(
                         QuizQuestion(
                             quiz_id=quiz.id,
                             question_index=q_index,
-                            question=q.question,
-                            options=list(q.options),
-                            correct_index=safe_correct,
-                            explanation=q.explanation,
-                            source_ref=q.source_ref[:255],
+                            question=q["question"],
+                            options=list(q["options"]),
+                            correct_index=q["correct_index"],
+                            explanation=q["explanation"],
+                            source_ref=q["source_ref"][:255],
                         )
                     )
-
-            db.add(
-                StudyActivityLog(
-                    user_id=document.user_id,
-                    document_id=document.id,
-                    activity_type="lecture_processed",
-                    duration_seconds=120,
-                    cards_count=0,
-                )
-            )
 
             completed_at = datetime.now(timezone.utc)
             default_sections = [
@@ -253,7 +300,7 @@ def _run_single_attempt(
                     "content": str(seg.get("text") or "")[:360].strip(),
                     "sourceRef": str(seg.get("reference") or ""),
                 }
-                for idx, seg in enumerate(segments[:10], start=1)
+                for idx, seg in enumerate(sample_sections(segments, 10), start=1)
                 if str(seg.get("text") or "").strip()
             ]
             detailed_variant = {
@@ -265,10 +312,9 @@ def _run_single_attempt(
                 "updatedAt": completed_at.isoformat(),
             }
             document.summary_variants = {
-                **(dict(getattr(document, "summary_variants", None) or {})),
                 "detailed": detailed_variant,
                 f"detailed:{explanation_level}": detailed_variant,
-            }
+            } if "summary" in targets else {}
 
             note_payload = build_deterministic_study_note(
                 title=document.title or document.filename,
@@ -287,24 +333,7 @@ def _run_single_attempt(
                 )
                 .order_by(StudyNote.id.asc())
             )
-            if existing_note is not None:
-                existing_note.title = note_payload["title"][:255]
-                existing_note.explanation_level = note_payload["explanation_level"]
-                existing_note.summary_text = note_payload["summary_text"]
-                existing_note.sections = note_payload["sections"]
-                existing_note.definitions = note_payload["definitions"]
-                existing_note.important_concepts = note_payload["important_concepts"]
-                existing_note.formulas = note_payload["formulas"]
-                existing_note.examples = note_payload["examples"]
-                existing_note.comparisons = note_payload["comparisons"]
-                existing_note.advantages_disadvantages = note_payload[
-                    "advantages_disadvantages"
-                ]
-                existing_note.key_facts = note_payload["key_facts"]
-                existing_note.exam_points = note_payload["exam_points"]
-                existing_note.revision_points = note_payload["revision_points"]
-                existing_note.source_references = note_payload["source_references"]
-            else:
+            if "summary" in targets and existing_note is None:
                 db.add(
                     StudyNote(
                         user_id=document.user_id,
@@ -344,24 +373,34 @@ def _run_single_attempt(
             job.details = {
                 **(dict(job.details) if isinstance(job.details, dict) else {}),
                 "chunk_count": len(raw_chunks),
+                "generation": bundle.method if targets else "Text extraction only",
+                "localOnly": gemini_client is False or (not settings.GEMINI_API_KEY.strip() and gemini_client is None),
+                "sourceJob": resolved_job_id,
+                "embeddingCoverage": sum(bool(v) for v in embeddings),
+                "notesMethod": ("Preserved" if existing_note else "Source excerpts" if "summary" in targets else None),
             }
             db.commit()
             return resolved_job_id
         except Exception as exc:
             db.rollback()
-            document = db.get(Document, lecture_id)
+            document = db.get(Document, lecture_id, with_for_update=True)
             job = db.get(ProcessingJob, resolved_job_id) if resolved_job_id else None
-            is_permanent = isinstance(exc, FileNotFoundError)
+            if not document or not job or job.attempts != attempt or job.status != "processing":
+                return resolved_job_id
+            is_permanent = isinstance(exc, (FileNotFoundError, UnreadableSource, ExtractionLimit))
+            message = (str(exc) if isinstance(exc, (UnreadableSource, ExtractionLimit)) or settings.ENVIRONMENT == "test"
+                       else "Source file unavailable. Upload it again." if is_permanent
+                       else f"Could not process this file. Retry or contact support with job {resolved_job_id}.")
             max_attempts = int(job.max_attempts) if job is not None else 1
             can_retry = (not is_permanent) and (attempt < max_attempts)
 
             if document is not None:
                 document.status = "pending" if can_retry else "failed"
                 document.progress = 0
-                document.error_message = str(exc)
+                document.error_message = message
             if job is not None:
                 job.attempts = max(int(job.attempts or 0), attempt)
-                job.error_message = str(exc)
+                job.error_message = message
                 if can_retry:
                     job.status = "pending"
                     job.stage = "retrying"

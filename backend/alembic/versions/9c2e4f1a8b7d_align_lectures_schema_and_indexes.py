@@ -158,6 +158,12 @@ def upgrade() -> None:
         existing_nullable=False,
     )
 
+    if "legacy_title" in {c["name"] for c in sa.inspect(op.get_bind()).get_columns("documents")}:
+        op.execute("""UPDATE documents SET title = legacy_title,
+                   extracted_text = legacy_text, updated_at = legacy_updated""")
+        for col in ("legacy_title", "legacy_text", "legacy_updated"):
+            op.drop_column("documents", col)
+
     # Backfill legacy rows so they display cleanly in the v1 lecture API.
     op.execute(
         sa.text(
@@ -175,6 +181,8 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Revert lecture metadata columns and index."""
+    op.execute("ALTER TABLE documents ADD COLUMN legacy_title varchar(255), ADD COLUMN legacy_text text, ADD COLUMN legacy_updated timestamp")
+    op.execute("UPDATE documents SET legacy_title=title, legacy_text=extracted_text, legacy_updated=updated_at")
     op.drop_index("ix_documents_user_id", table_name="documents")
 
     op.alter_column(

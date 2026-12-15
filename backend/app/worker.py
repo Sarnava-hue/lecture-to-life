@@ -1,15 +1,19 @@
 import logging
 from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import redis
 from celery import Celery
 from fastapi import BackgroundTasks
+from sqlalchemy import func, select
 from sqlalchemy.orm import sessionmaker
 
 from app.core.config import settings
 from app.db.session import SessionLocal
+from app.models.document import Document
+from app.models.processing_job import ProcessingJob
 from app.services.lecture_processor import (
     RetryableProcessingError,
     process_lecture_background,
@@ -33,6 +37,12 @@ celery_app.conf.update(
     worker_prefetch_multiplier=1,
     task_track_started=True,
     broker_connection_retry_on_startup=True,
+    beat_schedule={
+        "recover-stalled-lectures": {
+            "task": "lectures.recover_stalled",
+            "schedule": 300.0,
+        }
+    },
 )
 
 
@@ -80,12 +90,75 @@ def process_lecture_task(
         )
         raise self.retry(exc=exc, countdown=countdown)
 
+    with SessionLocal() as db:
+        record = db.get(ProcessingJob, job_id) if job_id else db.get(Document, lecture_id)
+        outcome = record.status if record else "deleted"
     return {
         "lecture_id": lecture_id,
         "job_id": job_id,
-        "status": "ready",
+        "status": outcome,
         "attempt": attempt,
     }
+
+
+def recover_stalled_jobs(session_factory, enqueue, *, now=None) -> int:
+    """Reclaim only the newest inactive lease, with a bounded recovery chain."""
+    now = now or datetime.now(timezone.utc)
+    cutoff = now - timedelta(minutes=settings.JOB_STALE_MINUTES)
+    with session_factory() as db:
+        latest = select(func.max(ProcessingJob.id)).group_by(ProcessingJob.document_id)
+        candidates = list(db.scalars(select(ProcessingJob.document_id).where(
+            ProcessingJob.id.in_(latest), ProcessingJob.status.in_(("pending", "processing")),
+            ProcessingJob.updated_at < cutoff,
+        ).order_by(ProcessingJob.updated_at).limit(25)))
+
+    queued = 0
+    for lecture_id in candidates:
+        with session_factory() as db:
+            doc = db.scalar(select(Document).where(Document.id == lecture_id)
+                            .with_for_update(skip_locked=True))
+            if not doc or doc.status not in {"pending", "processing"}:
+                continue
+            old = db.scalar(select(ProcessingJob).where(ProcessingJob.document_id == lecture_id)
+                            .order_by(ProcessingJob.id.desc()).limit(1).with_for_update())
+            if (not old or old.status not in {"pending", "processing"}
+                    or old.updated_at.replace(tzinfo=timezone.utc) >= cutoff):
+                continue
+            old.status = "failed"
+            old.completed_at = now
+            old.stage = "timed_out"
+            old.error_message = "Processing stopped before completion."
+            details = old.details or {}
+            retries = int(details.get("recoveries", 0))
+            doc.progress = 0
+            if retries >= settings.CELERY_TASK_MAX_RETRIES:
+                doc.status = "failed"
+                doc.error_message = "Processing timed out repeatedly. Check the source and retry."
+                db.commit()
+                continue
+            doc.status, doc.error_message = "pending", None
+            replacement = ProcessingJob(
+                user_id=doc.user_id, document_id=lecture_id, job_type=old.job_type,
+                status="pending", stage="queued", queue_backend="celery", max_attempts=old.max_attempts,
+                details={"localOnly": bool(details.get("localOnly")), "targets": doc.targets,
+                         "recoveries": retries + 1, "replaces": old.id},
+            )
+            db.add(replacement)
+            db.flush()
+            job_id = replacement.id
+            db.commit()
+        # Dispatch only after commit. An unavailable broker leaves a recoverable row.
+        try:
+            enqueue(args=[lecture_id, job_id])
+            queued += 1
+        except Exception as exc:
+            logger.error("Could not dispatch recovered job %s (%s)", job_id, type(exc).__name__)
+    return queued
+
+
+@celery_app.task(name="lectures.recover_stalled")
+def recover_stalled_task() -> int:
+    return recover_stalled_jobs(SessionLocal, process_lecture_task.apply_async)
 
 
 def dispatch_lecture_job(
@@ -119,9 +192,9 @@ def dispatch_lecture_job(
             logger.warning(
                 "Celery enqueue failed for lecture %s; falling back to BackgroundTasks: %s",
                 lecture_id,
-                exc,
+                type(exc).__name__,
             )
-            fallback_reason = str(exc)
+            fallback_reason = "Queue unavailable. Running locally."
     elif settings.CELERY_ENABLED and gemini_client is None:
         fallback_reason = "Redis broker unavailable; fell back to FastAPI BackgroundTasks."
 

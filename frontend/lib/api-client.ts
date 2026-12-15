@@ -24,66 +24,38 @@ export function dispatchWorkspaceEvent(eventName: string): void {
   }
 }
 
-export function getAccessToken(): string | null {
-  if (typeof window === "undefined") {
-    return null;
-  }
+let access: string | null = null;
+export const SESSION_MARKER = "ltl_signed_in";
+
+export function getAccessToken() {
+  return access;
+}
+
+export function hasBrowserSession() {
+  if (typeof window === "undefined") return false;
   try {
-    return localStorage.getItem(TOKEN_STORAGE_KEY);
+    return Boolean(localStorage.getItem(SESSION_MARKER));
   } catch {
-    return null;
+    return !!access;
   }
 }
 
-export function getRefreshToken(): string | null {
-  if (typeof window === "undefined") {
-    return null;
-  }
-  try {
-    return localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
-  } catch {
-    return null;
-  }
-}
-
-export function setAccessToken(token: string): void {
-  if (typeof window === "undefined") {
-    return;
-  }
-  try {
-    localStorage.setItem(TOKEN_STORAGE_KEY, token);
-  } catch {
-    // Ignore storage failures in restricted contexts.
-  }
-}
-
-export function setAuthTokens(
-  accessToken: string,
-  refreshToken?: string | null
-): void {
-  setAccessToken(accessToken);
-  if (typeof window === "undefined") {
-    return;
-  }
-  try {
-    if (refreshToken) {
-      localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, refreshToken);
-    }
-  } catch {
-    // Ignore storage failures in restricted contexts.
-  }
-}
-
-export function clearAccessToken(): void {
-  if (typeof window === "undefined") {
-    return;
-  }
+export function setAuthTokens(token: string, sessionId?: string | null) {
+  access = token;
   try {
     localStorage.removeItem(TOKEN_STORAGE_KEY);
     localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
-  } catch {
-    // Ignore storage failures in restricted contexts.
-  }
+    localStorage.setItem(SESSION_MARKER, sessionId || "yes");
+  } catch { /* Memory-only session */ }
+}
+
+export function clearAccessToken() {
+  access = null;
+  try {
+    localStorage.removeItem(SESSION_MARKER);
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
+    localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
+  } catch { /* Memory-only session */ }
 }
 
 export class ApiError extends Error {
@@ -114,7 +86,7 @@ interface FastApiValidationIssue {
 }
 
 interface FastApiErrorPayload {
-  detail?: string | FastApiValidationIssue[];
+  detail?: string | FastApiValidationIssue[] | { message?: string; title?: string; lectureId?: string };
   message?: string;
 }
 
@@ -133,6 +105,9 @@ export function extractApiErrorMessage(error: unknown): ApiError {
     const duplicateLectureId = headers?.["x-duplicate-lecture-id"];
     const duplicateLectureTitle = headers?.["x-duplicate-lecture-title"];
 
+    if (data?.detail && typeof data.detail === "object" && !Array.isArray(data.detail)) {
+      return new ApiError(data.detail.message || "Request failed", status, data, data.detail.lectureId, data.detail.title);
+    }
     if (typeof data?.detail === "string") {
       return new ApiError(
         data.detail,
@@ -177,9 +152,11 @@ export function extractApiErrorMessage(error: unknown): ApiError {
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 30_000,
+  withCredentials: true,
+  timeout: 75_000,
   headers: {
     "Content-Type": "application/json",
+    "X-LTL-Client": "web",
   },
 });
 
@@ -189,30 +166,34 @@ interface RetryableRequestConfig extends InternalAxiosRequestConfig {
 
 let inFlightRefresh: Promise<string | null> | null = null;
 
-async function rotateAccessToken(): Promise<string | null> {
+export async function rotateAccessToken(): Promise<string | null> {
   if (inFlightRefresh) {
     return inFlightRefresh;
   }
-  const refreshToken = getRefreshToken();
-  if (!refreshToken) {
-    return null;
-  }
-
-  inFlightRefresh = axios
-    .post<{ access_token: string; refresh_token?: string | null }>(
+  const marker = localStorage.getItem(SESSION_MARKER);
+  if (!marker) return null;
+  const renew = () => axios
+    .post<{ access_token: string; session_id?: string | null }>(
       `${API_BASE_URL}/api/v1/auth/refresh`,
-      { refresh_token: refreshToken },
-      { timeout: 15_000 }
+      {},
+      { timeout: 15_000, withCredentials: true, headers: { "X-LTL-Client": "web" } }
     )
     .then((res) => {
+      if (localStorage.getItem(SESSION_MARKER) !== marker || (marker !== "yes" && marker !== res.data.session_id)) {
+        throw new ApiError("Session changed. Reload this page.", 409);
+      }
       if (res.data.access_token) {
-        setAuthTokens(res.data.access_token, res.data.refresh_token);
+        setAuthTokens(res.data.access_token, res.data.session_id);
         dispatchWorkspaceEvent("auth:updated");
         return res.data.access_token;
       }
       return null;
     })
-    .catch(() => null)
+    .catch((err) => {
+      if (axios.isAxiosError(err) && err.response?.status === 401) return null;
+      throw extractApiErrorMessage(err);
+    });
+  inFlightRefresh = Promise.resolve(navigator.locks ? navigator.locks.request("ltl-session", renew) : renew())
     .finally(() => {
       inFlightRefresh = null;
     });

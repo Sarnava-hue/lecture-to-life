@@ -38,6 +38,8 @@ export interface UserProfile {
   is_active?: boolean;
   fieldOfStudy?: string;
   bio?: string;
+  localOnly?: boolean;
+  timezoneName?: string;
   dailyCardsGoal?: number;
   dailyStudyMinutesGoal?: number;
   preferredQuizDifficulty?: "Easy" | "Medium" | "Hard" | string;
@@ -63,6 +65,8 @@ export interface UserProfileUpdateRequest {
   email?: string;
   fieldOfStudy?: string;
   bio?: string;
+  localOnly?: boolean;
+  timezoneName?: string;
   dailyCardsGoal?: number;
   dailyStudyMinutesGoal?: number;
   preferredQuizDifficulty?: "Easy" | "Medium" | "Hard";
@@ -125,6 +129,7 @@ export interface UpdateLectureRequest {
 }
 
 export interface LectureFilterParams {
+  include_archived?: boolean;
   subject_id?: string;
   course_id?: string;
   folder_id?: string;
@@ -176,6 +181,7 @@ export interface UploadLectureResponse {
 }
 
 export interface LectureStatusResponse {
+  can_recover?: boolean;
   lecture_id: string;
   status: LectureStatus;
   progress?: number;
@@ -251,7 +257,18 @@ export interface GenerateQuizRequest {
   mode?: "practice" | "exam";
 }
 
+export interface QuizRun {
+  runId: string;
+  elapsedSeconds: number;
+  mode: "practice" | "exam";
+  index?: number;
+  version?: number;
+  answers?: Record<string, number>;
+  textAnswers?: Record<string, string>;
+}
+
 export interface SubmitQuizRequest {
+  runId?: string;
   quizId: string;
   answers: Record<string, number>;
   textAnswers?: Record<string, string>;
@@ -270,6 +287,7 @@ export interface SubmitQuizResponse {
 }
 
 export interface QuizAttemptHistoryItem {
+  missed?: QuizQuestionResult[];
   id: string;
   quizId: string;
   quizTitle: string;
@@ -307,6 +325,7 @@ export interface UpdateStudyPlanTaskRequest {
 }
 
 export interface TutorAskRequest {
+  threadId?: string;
   question: string;
   lectureId?: string;
   mode?: TutorMode;
@@ -334,6 +353,10 @@ export interface GenerateStudyNoteRequest {
 }
 
 export interface UpdateStudyNoteRequest {
+  expectedUpdate?: string;
+  sections?: import("./study").StudyNoteSection[];
+  formulas?: import("./study").StudyNoteFormula[];
+  definitions?: import("./study").StudyNoteDefinition[];
   title?: string;
   summaryMode?: SummaryMode;
   explanationLevel?: ExplanationLevel;
@@ -348,6 +371,8 @@ export interface UpdateStudyNoteRequest {
 }
 
 export interface ProgressAnalyticsResponse {
+  totalQuizAttempts?: number;
+  delayedRecall?: { quizzes: number; first: number | null; later: number | null };
   weeklyStudy: WeeklyStudyPoint[];
   quizTrend: QuizScorePoint[];
   subjectMastery: SubjectMasteryPoint[];
@@ -414,6 +439,8 @@ export interface DashboardSummaryResponse {
   streakDays: number;
   cardsReviewedToday?: number;
   studyMinutesToday?: number;
+  localOnly?: boolean;
+  timezoneName?: string;
   dailyCardsGoal?: number;
   dailyStudyMinutesGoal?: number;
   learningProgressPercent: number;

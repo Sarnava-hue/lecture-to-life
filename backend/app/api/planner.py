@@ -1,5 +1,6 @@
 from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -10,7 +11,6 @@ from app.core.dependencies import get_current_user
 from app.db.dependencies import get_db
 from app.models.document import Document
 from app.models.planner import StudyPlanTask
-from app.models.tutor import StudyActivityLog
 from app.models.user import User
 from app.schemas.auth import StrId
 from app.schemas.document import format_uploaded_at
@@ -145,7 +145,7 @@ def create_planner_task(
         title=payload.title.strip(),
         subject=(payload.subject.strip() or doc_subject or "General")[:150],
         task_type=payload.task_type,
-        scheduled_date=payload.scheduled_date or datetime.now(timezone.utc).date(),
+        scheduled_date=payload.scheduled_date or datetime.now(ZoneInfo(current_user.timezone_name)).date(),
         duration_minutes=payload.duration_minutes,
         priority=payload.priority,
         status="pending",
@@ -167,26 +167,37 @@ def auto_schedule_study_plan(
     db: Annotated[Session, Depends(get_db)],
 ):
     """Auto-generate study tasks for weak areas, due flashcards, and pending revisions."""
+    db.execute(select(User.id).where(User.id == current_user.id).with_for_update())
     analytics = compute_user_analytics(db, current_user)
-    today = datetime.now(timezone.utc).date()
+    today = datetime.now(ZoneInfo(current_user.timezone_name)).date()
 
-    existing_pending_titles = {
-        t.title
-        for t in db.scalars(
-            select(StudyPlanTask).where(
-                StudyPlanTask.user_id == current_user.id,
-                StudyPlanTask.status == "pending",
-            )
-        ).all()
-    }
-
+    tasks = db.scalars(select(StudyPlanTask).where(
+        StudyPlanTask.user_id == current_user.id, StudyPlanTask.status != "skipped"
+    )).all()
+    existing_pending_titles = {(t.document_id, t.title) for t in tasks if t.status == "pending"}
     created: list[StudyPlanTask] = []
-    offset = 0
+    capacity = {today + timedelta(days=i): current_user.daily_study_minutes_goal for i in range(7)}
+    for task in tasks:
+        if task.scheduled_date in capacity:
+            capacity[task.scheduled_date] -= task.duration_minutes
+
+    def schedule(task: StudyPlanTask) -> None:
+        key = (task.document_id, task.title)
+        if key in existing_pending_titles:
+            return
+        available = [day for day, free in capacity.items() if free >= 5]
+        if not available:
+            return
+        day = min(available, key=lambda date: (-capacity[date], date))
+        task.duration_minutes = min(capacity[day], task.duration_minutes)
+        capacity[day] -= task.duration_minutes
+        task.scheduled_date = day
+        db.add(task)
+        created.append(task)
+        existing_pending_titles.add(key)
 
     for weak in analytics.get("weak_areas", [])[:4]:
         title = f"Reinforce weak topic: {weak.topic}"
-        if title in existing_pending_titles:
-            continue
         doc_id = int(weak.lecture_id) if weak.lecture_id else None
         task = StudyPlanTask(
             user_id=current_user.id,
@@ -194,16 +205,12 @@ def auto_schedule_study_plan(
             title=title[:255],
             subject=weak.subject[:150],
             task_type="revision",
-            scheduled_date=today + timedelta(days=offset % 7),
             duration_minutes=min(45, max(15, current_user.daily_study_minutes_goal)),
             priority="high",
             status="pending",
             notes=weak.reason,
         )
-        db.add(task)
-        created.append(task)
-        existing_pending_titles.add(title)
-        offset += 1
+        schedule(task)
 
     for rev in analytics.get("upcoming_revisions", [])[:4]:
         is_quiz = "/quizzes" in rev.href
@@ -212,24 +219,18 @@ def auto_schedule_study_plan(
             if is_quiz
             else f"Review due flashcards: {rev.lecture_title}"
         )
-        if title in existing_pending_titles:
-            continue
         task = StudyPlanTask(
             user_id=current_user.id,
             document_id=int(rev.lecture_id),
             title=title[:255],
             subject=rev.subject[:150],
             task_type="quiz" if is_quiz else "flashcards",
-            scheduled_date=today + timedelta(days=offset % 7),
             duration_minutes=25 if is_quiz else 20,
             priority="high" if is_quiz else "medium",
             status="pending",
             notes=rev.reason,
         )
-        db.add(task)
-        created.append(task)
-        existing_pending_titles.add(title)
-        offset += 1
+        schedule(task)
 
     db.commit()
     for task in created:
@@ -274,17 +275,8 @@ def update_planner_task(
     if payload.status is not None:
         task.status = payload.status
         if payload.status == "completed":
-            task.completed_at = datetime.now(timezone.utc)
             if not was_completed:
-                db.add(
-                    StudyActivityLog(
-                        user_id=current_user.id,
-                        document_id=task.document_id,
-                        activity_type="study_task_completed",
-                        duration_seconds=task.duration_minutes * 60,
-                        cards_count=0,
-                    )
-                )
+                task.completed_at = datetime.now(timezone.utc)
         else:
             task.completed_at = None
 

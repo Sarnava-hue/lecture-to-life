@@ -178,12 +178,17 @@ def test_step5_custom_multi_type_quiz_exam_weak_topics_and_attempts(
 
     # Submit mixed attempt: deliberately miss Q0 & leave Q2 blank so weakTopics trigger.
     mcq_q, tf_q, fill_q, short_q = quiz["questions"]
+    start_url = f"/api/v1/quizzes/{quiz['id']}/runs?mode=exam"
+    run = client.post(start_url, headers=auth_headers).json()
+    assert client.post(start_url, headers=second_user_headers).status_code == 404
+    assert client.post(start_url, headers=auth_headers).json()["runId"] == run["runId"]
     submit_res = client.post(
         f"/api/v1/quizzes/{quiz['id']}/attempt",
         headers=auth_headers,
         json={
             "quizId": quiz["id"],
             "mode": "exam",
+            "runId": run["runId"],
             "elapsedSeconds": 180,
             "answers": {mcq_q["id"]: 3, tf_q["id"]: 0},
             "textAnswers": {
@@ -195,6 +200,8 @@ def test_step5_custom_multi_type_quiz_exam_weak_topics_and_attempts(
     assert submit_res.status_code == 200
     graded = submit_res.json()
     assert graded["attemptId"]
+    repeated = client.post(f"/api/v1/quizzes/{quiz['id']}/attempt", headers=auth_headers, json={"runId": run["runId"]})
+    assert repeated.json() == graded
     assert graded["totalQuestions"] == 4
     assert graded["scorePercent"] < 100
     assert len(graded["weakTopics"]) >= 1
@@ -210,7 +217,7 @@ def test_step5_custom_multi_type_quiz_exam_weak_topics_and_attempts(
     attempts = attempts_res.json()
     assert len(attempts) == 1
     assert attempts[0]["mode"] == "exam"
-    assert attempts[0]["elapsedSeconds"] == 180
+    assert attempts[0]["elapsedSeconds"] < 180  # actual server time
     assert len(attempts[0]["weakTopics"]) >= 1
 
     user2_attempts = client.get("/api/v1/quizzes/attempts", headers=second_user_headers)

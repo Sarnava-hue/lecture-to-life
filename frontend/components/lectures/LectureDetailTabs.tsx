@@ -25,7 +25,7 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { extractApiErrorMessage } from "@/lib/api-client";
+import { apiClient, extractApiErrorMessage } from "@/lib/api-client";
 import {
   generateStudyNote,
   summarizeLecture,
@@ -63,20 +63,23 @@ export default function LectureDetailTabs({
   lecture,
   flashcards,
 }: LectureDetailTabsProps) {
+  const [versions, setVersions] = useState<{id: number; savedAt: string; content: {summary: string; extracted_text: string}}[]>();
   const [copied, setCopied] = useState(false);
   const [segmentQuery, setSegmentQuery] = useState("");
   const [flippedIds, setFlippedIds] = useState<Record<string, boolean>>({});
   const [summaryMode, setSummaryMode] = useState<SummaryMode>("detailed");
   const [explanationLevel, setExplanationLevel] =
-    useState<ExplanationLevel>("Intermediate");
+    useState<ExplanationLevel>(lecture.summaryVariants?.detailed?.explanationLevel ?? "Intermediate");
   const [activeVariant, setActiveVariant] =
     useState<LectureSummaryVariant | null>(
-      lecture.summaryVariants?.["detailed:Intermediate"] ??
-        lecture.summaryVariants?.detailed ??
+      lecture.summaryVariants?.detailed ??
+        lecture.summaryVariants?.["detailed:Intermediate"] ??
         null
     );
   const [summarizing, setSummarizing] = useState(false);
   const [creatingNote, setCreatingNote] = useState(false);
+  const [createdNoteId, setCreatedNoteId] = useState("");
+  const [variants, setVariants] = useState(lecture.summaryVariants ?? {});
   const [summaryError, setSummaryError] = useState("");
   const [createdNoteMessage, setCreatedNoteMessage] = useState("");
 
@@ -96,10 +99,11 @@ export default function LectureDetailTabs({
     const content = [
       lecture.title,
       "",
-      lecture.summary,
+      displayedSummary,
       "",
       "Key Takeaways:",
-      ...lecture.keyTakeaways.map((point) => `- ${point}`),
+      ...(activeVariant?.sections ?? []).map(section => [section.heading, section.content, section.sourceRef].filter(Boolean).join("\n")),
+      ...displayedTakeaways.map((point) => `- ${point}`),
     ].join("\n");
 
     try {
@@ -107,7 +111,7 @@ export default function LectureDetailTabs({
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      // Clipboard may be restricted in non-HTTPS contexts.
+      setSummaryError("Clipboard unavailable. Select and copy the text manually.");
     }
   }
 
@@ -125,7 +129,7 @@ export default function LectureDetailTabs({
     setSummaryError("");
     const cacheKey = `${targetMode}:${targetLevel}`;
     const cachedVariant =
-      lecture.summaryVariants?.[cacheKey] ?? lecture.summaryVariants?.[targetMode];
+      variants[cacheKey];
     if (!regenerate && cachedVariant) {
       setActiveVariant(cachedVariant);
       return;
@@ -137,6 +141,7 @@ export default function LectureDetailTabs({
         explanationLevel: targetLevel,
         regenerate,
       });
+      setVariants(prev => ({ ...prev, [cacheKey]: variant }));
       setActiveVariant(variant);
     } catch (err) {
       setSummaryError(extractApiErrorMessage(err).message);
@@ -155,6 +160,7 @@ export default function LectureDetailTabs({
         summaryMode,
         explanationLevel,
       });
+      setCreatedNoteId(created.id);
       setCreatedNoteMessage(`Saved "${created.title}" to AI Study Notes.`);
     } catch (err) {
       setSummaryError(extractApiErrorMessage(err).message);
@@ -170,7 +176,13 @@ export default function LectureDetailTabs({
       : lecture.keyTakeaways;
 
   return (
-    <Tabs defaultValue="summary" className="space-y-4">
+    <Tabs defaultValue={typeof window === "undefined" ? "summary" : location.hash.startsWith("#source-") ? "transcript" : new URLSearchParams(location.search).get("tab") || "summary"}
+      onValueChange={value => {
+        const url = new URL(location.href);
+        url.searchParams.set("tab", String(value));
+        url.hash = "";
+        window.history.replaceState(null, "", url);
+      }} className="space-y-4">
       <TabsList className="h-auto flex-wrap justify-start gap-1 bg-muted p-1">
         <TabsTrigger value="summary" className="px-3 py-1.5">
           Summary &amp; Takeaways
@@ -191,10 +203,10 @@ export default function LectureDetailTabs({
           <CardHeader className="flex flex-col gap-3 px-5 sm:flex-row sm:items-start sm:justify-between">
             <div>
               <CardTitle className="text-lg font-semibold">
-                AI Multi-Mode Summary
+                Lecture Summary
               </CardTitle>
               <CardDescription className="mt-1">
-                Switch summary perspective or explanation depth grounded in source slides and transcripts.
+                {String(lecture.latestJob?.details?.generation ?? "Lecture material")} · Choose a study format and explanation level.
               </CardDescription>
             </div>
 
@@ -297,7 +309,7 @@ export default function LectureDetailTabs({
             {createdNoteMessage && (
               <div className="flex items-center justify-between gap-2 rounded-lg border border-primary/25 bg-primary/5 px-3 py-2 text-xs text-foreground">
                 <span>{createdNoteMessage}</span>
-                <Link href="/notes" className="font-semibold text-primary hover:underline">
+                <Link href={`/notes?lectureId=${lecture.id}&noteId=${createdNoteId}`} className="font-semibold text-primary hover:underline">
                   Open Notes
                 </Link>
               </div>
@@ -359,6 +371,20 @@ export default function LectureDetailTabs({
       </TabsContent>
 
       <TabsContent value="transcript" className="space-y-4">
+        <details onToggle={event => {
+          if (event.currentTarget.open && !versions) {
+            void apiClient.get(`/api/v1/lectures/${lecture.id}/revisions`).then(r => setVersions(r.data))
+              .catch(err => setSummaryError(extractApiErrorMessage(err).message));
+          }
+        }}>
+          <summary className="cursor-pointer">Previous versions</summary>
+          {versions?.length === 0 && <p>No earlier versions.</p>}
+          {versions?.map(version => <details key={version.id} className="p-3">
+            <summary className="cursor-pointer">{new Date(version.savedAt).toLocaleString()}</summary>
+            <p className="my-2">{version.content.summary}</p>
+            <p className="max-h-72 whitespace-pre-wrap overflow-y-auto">{version.content.extracted_text}</p>
+          </details>)}
+        </details>
         <Card className="rounded-2xl py-5 shadow-sm">
           <CardHeader className="flex flex-col gap-3 px-5 sm:flex-row sm:items-center sm:justify-between">
             <div>
@@ -394,6 +420,13 @@ export default function LectureDetailTabs({
               filteredSegments.map((segment) => (
                 <div
                   key={segment.id}
+                  id={`source-${segment.id}`}
+                  ref={node => {
+                    if (node && location.hash === "#" + node.id && !node.hasAttribute("aria-current")) {
+                      node.setAttribute("aria-current", "location");
+                      node.scrollIntoView?.({block: "center"});
+                    }
+                  }}
                   className="rounded-xl border border-border bg-muted/20 p-4"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -402,7 +435,7 @@ export default function LectureDetailTabs({
                     </h3>
                     <Badge variant="secondary">{segment.reference}</Badge>
                   </div>
-                  <p className="mt-2 text-sm leading-6 text-muted-foreground">
+                  <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-muted-foreground">
                     {segment.text}
                   </p>
                 </div>

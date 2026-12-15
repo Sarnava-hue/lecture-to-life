@@ -99,7 +99,7 @@ describe("Notes Studio and AI Tutor mode UI", () => {
     });
 
     expect(
-      screen.getByText("f(y) >= f(x) + grad f(x)^T (y - x)")
+      screen.getByText("f(y) >= f(x) + grad f(x)^T (y - x)", { selector: "annotation" }).closest(".katex")
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /highlight/i }));
@@ -120,6 +120,7 @@ describe("Notes Studio and AI Tutor mode UI", () => {
   it("sends selected grounding mode and response style from TutorWorkspace", async () => {
     vi.spyOn(apiClientModule, "isMockModeEnabled").mockReturnValue(false);
     vi.spyOn(studyService, "fetchLectures").mockResolvedValue([]);
+    vi.spyOn(studyService, "fetchThreads").mockResolvedValue([]);
     vi.spyOn(studyService, "fetchTutorHistory").mockResolvedValue([]);
     const askSpy = vi.spyOn(studyService, "askTutor").mockResolvedValue({
       answer: "[General Knowledge Context] Explained step-by-step.",
@@ -129,6 +130,7 @@ describe("Notes Studio and AI Tutor mode UI", () => {
     });
 
     render(<TutorWorkspace />);
+    await waitFor(() => expect(screen.getByRole("textbox")).toBeEnabled());
 
     fireEvent.click(screen.getByRole("button", { name: /general mode/i }));
     fireEvent.change(screen.getByLabelText(/answer style/i), {

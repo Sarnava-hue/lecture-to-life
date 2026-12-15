@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { Network } from "lucide-react";
 import ReactFlow, {
@@ -24,6 +24,7 @@ export default function ConceptMap({
   edgesData,
   heightClassName = "h-[420px]",
 }: ConceptMapProps) {
+  const [positions, setPositions] = useState<Record<string,{x:number;y:number}>>({});
   const nodes: Node[] = useMemo(
     () =>
       nodesData.map((node) => {
@@ -32,7 +33,7 @@ export default function ConceptMap({
 
         return {
           id: node.id,
-          position: { x: node.x, y: node.y },
+          position: positions[node.id] ?? { x: node.x, y: node.y },
           data: { label: node.label },
           style: {
             borderRadius: 12,
@@ -58,7 +59,7 @@ export default function ConceptMap({
           },
         };
       }),
-    [nodesData]
+    [nodesData, positions]
   );
 
   const edges: Edge[] = useMemo(
@@ -110,10 +111,15 @@ export default function ConceptMap({
   }
 
   return (
+    <>
     <div
       className={`${heightClassName} w-full overflow-hidden rounded-xl border border-border bg-muted/20`}
     >
-      <ReactFlow nodes={nodes} edges={edges} fitView>
+      <ReactFlow nodes={nodes} edges={edges} fitView nodesConnectable={false} deleteKeyCode={null}
+        onNodesChange={changes => {
+          const moved = changes.flatMap(change => change.type === "position" && change.position ? [[change.id, change.position]] : []);
+          if (moved.length) setPositions(prev => ({...prev, ...Object.fromEntries(moved)}));
+        }}>
         <Background gap={18} size={1} />
         <Controls />
         <MiniMap
@@ -124,5 +130,17 @@ export default function ConceptMap({
         />
       </ReactFlow>
     </div>
+    <div className="flex gap-4 text-sm my-2 print:hidden">
+      <button type="button" onClick={() => setPositions({})}>Reset layout</button>
+      <button type="button" onClick={() => window.print()}>Print map</button>
+    </div>
+    <details className="text-sm"><summary className="cursor-pointer">Read as an outline</summary>
+      <ul className="space-y-2 p-3">{nodesData.map(node => <li key={node.id}>
+        <strong>{node.label}</strong>
+        {edgesData.filter(edge => edge.source === node.id).map(edge =>
+          <div key={edge.id}>↳ {edge.label} {nodesData.find(n => n.id === edge.target)?.label}</div>)}
+      </li>)}</ul>
+    </details>
+    </>
   );
 }

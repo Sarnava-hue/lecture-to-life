@@ -1,6 +1,7 @@
 import logging
 import math
 import re
+import time
 from pathlib import Path
 from typing import Any, Literal
 
@@ -29,6 +30,7 @@ class GeneratedConceptEdge(BaseModel):
 
 
 class GeneratedFlashcard(BaseModel):
+    source_ref: str = ""
     front: str
     back: str
     hint: str | None = None
@@ -50,6 +52,7 @@ class GeneratedQuiz(BaseModel):
 
 
 class GeneratedStudyBundle(BaseModel):
+    method: str = "AI"
     summary: str = ""
     key_takeaways: list[str] = Field(default_factory=list)
     concept_nodes: list[GeneratedConceptNode] = Field(default_factory=list)
@@ -141,6 +144,8 @@ class GeneratedStructuredStudyNote(BaseModel):
 
 
 def _get_client(client: genai.Client | None = None) -> genai.Client | None:
+    if client is False:
+        return None
     if client is not None:
         return client
     api_key = settings.GEMINI_API_KEY.strip()
@@ -172,7 +177,10 @@ def _generate_with_model_fallback(
 ) -> Any:
     """Try primary GEMINI_MODEL and fall back across GEMINI_FALLBACK_MODELS on errors."""
     last_exc: Exception | None = None
-    for model_name in _candidate_models():
+    deadline = time.monotonic() + 25
+    for model_name in _candidate_models()[:3]:
+        if time.monotonic() >= deadline:
+            break
         try:
             return client.models.generate_content(
                 model=model_name,
@@ -180,8 +188,10 @@ def _generate_with_model_fallback(
                 config=config,
             )
         except Exception as exc:
-            logger.warning("Gemini model '%s' failed (%s); trying fallback.", model_name, exc)
+            logger.warning("Gemini model '%s' failed (%s); trying fallback.", model_name, type(exc).__name__)
             last_exc = exc
+            if getattr(exc, "code", None) in {400, 401, 403, 429}:
+                break
     if last_exc is not None:
         raise last_exc
     raise RuntimeError("No Gemini models configured.")
@@ -208,14 +218,21 @@ def transcribe_audio_with_gemini(
         "timestamp references like '00:00 · 00:00–05:15', plus an overall duration "
         "estimate like '35 min'."
     )
-    response = _generate_with_model_fallback(
-        active_client,
-        contents=[uploaded_file, prompt],
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=GeneratedTranscript,
-        ),
-    )
+    try:
+        response = _generate_with_model_fallback(
+            active_client,
+            contents=[uploaded_file, prompt],
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=GeneratedTranscript,
+            ),
+        )
+    finally:
+        if getattr(uploaded_file, "name", None):
+            try:
+                active_client.files.delete(name=uploaded_file.name)
+            except Exception:
+                logger.warning("Provider file cleanup failed. Check provider retention.")
 
     parsed = getattr(response, "parsed", None)
     if parsed is None and getattr(response, "text", None):
@@ -262,6 +279,54 @@ def ocr_image_bytes_with_gemini(
     return (getattr(response, "text", None) or "").strip()
 
 
+def sample_sections(segments: list[dict], count: int) -> list[dict]:
+    if len(segments) <= count:
+        return segments
+    return [segments[round(i * (len(segments) - 1) / max(1, count - 1))] for i in range(count)]
+
+
+def source_context(segments: list[dict], text: str, topic: str = "", budget: int = 24000) -> str:
+    """Distribute space across the lecture and retain matching topic excerpts."""
+    focus = [s for s in segments if topic.strip() and topic.casefold() in str(s.get("text", "")).casefold()]
+    chosen = sample_sections(focus, 12) + sample_sections(segments, 48)
+    if not chosen:
+        chosen = [{"text": text}]
+    size = budget // len(chosen) - 2
+    excerpts = []
+    for seg in chosen:
+        body = str(seg.get("text") or "")
+        header = f"[{seg.get('reference', '')} | {seg.get('label', '')}]\n"[:120]
+        limit = size - len(header)
+        if len(body) > limit:
+            idx = body.casefold().find(topic.casefold()) if topic else -1
+            if idx >= 0:
+                pos = min(max(0, idx - limit // 3), len(body) - limit)
+                body = body[pos:pos + limit]
+            else:
+                half = (limit - 3) // 2
+                body = body[:half] + " … " + body[-half:]
+        excerpts.append(header + body)
+    return "\n\n".join(excerpts)
+
+
+def _cloze(sentence: str, corpus: str, offset: int) -> tuple[str, list[str]] | None:
+    words = re.findall(r"[^\W_]+", sentence)
+    candidates = sorted(dict.fromkeys(words), key=len, reverse=True)
+    if not candidates:
+        return None
+    key = candidates[offset % min(4, len(candidates))]
+    alternatives = sorted(dict.fromkeys(re.findall(r"[^\W_]+", corpus)), key=lambda w: abs(len(w) - len(key)))
+    options = [key]
+    for word in alternatives:
+        if word.casefold() not in {x.casefold() for x in options}:
+            options.append(word)
+        if len(options) == 4:
+            break
+    if len(options) < 2:
+        return None
+    return re.sub(rf"\b{re.escape(key)}\b", "_____", sentence), options
+
+
 def _build_extractive_fallback_bundle(
     title: str,
     subject: str,
@@ -295,7 +360,7 @@ def _build_extractive_fallback_bundle(
         nodes.append(
             GeneratedConceptNode(id="root", label=title[:48], x=250, y=20, kind="root")
         )
-        branch_segments = segments[:4]
+        branch_segments = sample_sections(segments, 4)
         count = max(1, len(branch_segments))
         spacing = 460 / count
         for idx, seg in enumerate(branch_segments, start=1):
@@ -321,16 +386,23 @@ def _build_extractive_fallback_bundle(
 
     flashcards: list[GeneratedFlashcard] = []
     if "flashcards" in targets and segments:
-        for seg in segments[:5]:
+        for seg in sample_sections(segments, 5):
             seg_text = (seg.get("text") or "").strip()
             if not seg_text:
                 continue
-            label = str(seg.get("label") or "Concept")
             ref = str(seg.get("reference") or "")
+            snippet = seg_text[:450]
+            if len(seg_text) > 450 and " " in snippet:
+                snippet = snippet.rsplit(" ", 1)[0]
+            exercise = _cloze(snippet, extracted_text[:12000], 0)
+            if not exercise:
+                continue
+            stem, options = exercise
             flashcards.append(
                 GeneratedFlashcard(
-                    front=f"What are the main ideas covered in '{label}' ({title})?",
-                    back=seg_text[:450],
+                    front=f"Fill in the missing term. {stem}",
+                    back=options[0],
+                    source_ref=ref,
                     hint=f"Review {ref}" if ref else None,
                 )
             )
@@ -338,21 +410,20 @@ def _build_extractive_fallback_bundle(
     quiz: GeneratedQuiz | None = None
     if "quiz" in targets and len(segments) >= 1:
         questions: list[GeneratedQuizQuestion] = []
-        for idx, seg in enumerate(segments[:3], start=1):
+        for idx, seg in enumerate(sample_sections(segments, 3), start=1):
             seg_text = (seg.get("text") or "").strip()
             if not seg_text:
                 continue
             ref = str(seg.get("reference") or f"Section {idx}")
-            snippet = seg_text[:140].rstrip(".")
+            snippet = seg_text[:240].rstrip(".")
+            exercise = _cloze(snippet, extracted_text[:12000], idx - 1)
+            if not exercise:
+                continue
+            stem, options = exercise
             questions.append(
                 GeneratedQuizQuestion(
-                    question=f"Which statement best reflects '{seg.get('label', f'Section {idx}')}' in {title}?",
-                    options=[
-                        f"{snippet}.",
-                        f"It rejects all concepts discussed in {subject}.",
-                        "It states no foundational concepts are covered.",
-                        "It focuses exclusively on unrelated historical trivia.",
-                    ],
+                    question=f"Complete the passage from {ref}: {stem}",
+                    options=options,
                     correct_index=0,
                     explanation=f"Directly supported by {ref}: {snippet}.",
                     source_ref=ref,
@@ -372,6 +443,7 @@ def _build_extractive_fallback_bundle(
             )
 
     return GeneratedStudyBundle(
+        method="Source excerpts",
         summary=summary,
         key_takeaways=takeaways,
         concept_nodes=nodes,
@@ -392,7 +464,7 @@ def generate_study_bundle(
     client: genai.Client | None = None,
 ) -> GeneratedStudyBundle:
     """Generate structured study materials with Gemini or extractive fallback."""
-    active_client = _get_client(client)
+    active_client = _get_client(client) if targets else None
     if active_client is None or not extracted_text.strip():
         return _build_extractive_fallback_bundle(
             title=title,
@@ -403,12 +475,7 @@ def generate_study_bundle(
             quiz_difficulty=quiz_difficulty,
         )
 
-    trimmed_context = "\n\n".join(
-        f"[{seg.get('reference', '')} | {seg.get('label', '')}]\n{seg.get('text', '')}"
-        for seg in segments[:40]
-    )[:30_000]
-    if not trimmed_context:
-        trimmed_context = extracted_text[:30_000]
+    trimmed_context = source_context(segments, extracted_text)
 
     requested = ", ".join(targets) if targets else "summary"
     prompt = (
@@ -440,9 +507,10 @@ def generate_study_bundle(
         if parsed is None and getattr(response, "text", None):
             parsed = GeneratedStudyBundle.model_validate_json(response.text)
         if parsed is not None:
+            parsed.method = "AI"
             return parsed
     except Exception as exc:
-        logger.warning("Gemini generation failed; using fallback bundle: %s", exc)
+        logger.warning("Gemini generation failed; using fallback bundle: %s", type(exc).__name__)
 
     return _build_extractive_fallback_bundle(
         title=title,
@@ -467,7 +535,11 @@ def embed_texts(
 
     results: list[list[float] | None] = []
     batch_size = 32
+    deadline = time.monotonic() + 60
     for start in range(0, len(texts), batch_size):
+        if start >= 512 or time.monotonic() >= deadline:
+            results.extend([None] * (len(texts) - start))
+            break
         batch = [t[:8000] for t in texts[start : start + batch_size]]
         try:
             response = active_client.models.embed_content(
@@ -481,8 +553,9 @@ def embed_texts(
             while len(results) < start + len(batch):
                 results.append(None)
         except Exception as exc:
-            logger.warning("Gemini embedding batch failed: %s", exc)
-            results.extend([None for _ in batch])
+            logger.warning("Gemini embedding batch failed: %s", type(exc).__name__)
+            results.extend([None] * (len(texts) - len(results)))
+            break
 
     return results
 
@@ -515,6 +588,7 @@ def answer_grounded_question(
         )
 
     style_guidance_map = {
+        "hint": "Give a single guiding question and one relevant source reference. Do not reveal the final answer.",
         "explanation": "Give a clear, intuitive conceptual explanation.",
         "step_by_step": "Break down the reasoning step-by-step in numbered stages.",
         "example": "Illustrate with concrete worked examples.",
@@ -540,7 +614,7 @@ def answer_grounded_question(
                 f"Match explanation depth to '{explanation_level}' level.\n"
                 f"{style_instruction}\n"
                 "Clearly distinguish content grounded in the student's uploaded lecture excerpts "
-                "(under '[From Your Lectures]' with inline citations like Page 2 or Section 1) from "
+                "(under '[From Your Lectures]' with inline citations like [Source 1]) from "
                 "broader background explanations (under '[General Knowledge Context]').\n\n"
                 f"UPLOADED LECTURE EXCERPTS:\n{context_block or '(None matched directly in uploaded files.)'}\n\n"
                 f"QUESTION: {question}"
@@ -551,7 +625,7 @@ def answer_grounded_question(
                 "Answer ONLY from the uploaded lecture excerpts below without inventing outside claims. "
                 f"Match explanation depth to '{explanation_level}' level.\n"
                 f"{style_instruction}\n"
-                "Cite references inline (e.g., Page 2 or Section 1). "
+                "Cite only supporting excerpts inline using their exact numbers, e.g. [Source 1]. "
                 "If the excerpts do not contain enough evidence to answer fully, state clearly what is missing.\n\n"
                 f"EXCERPTS:\n{context_block}\n\nQUESTION: {question}"
             )
@@ -565,14 +639,14 @@ def answer_grounded_question(
             if text:
                 return text
         except Exception as exc:
-            logger.warning("Gemini tutor generation failed; using extractive reply: %s", exc)
+            logger.warning("Gemini tutor generation failed; using extractive reply: %s", type(exc).__name__)
 
     if mode == "general":
         lecture_section = (
             "[From Your Lectures]\n"
             + "\n".join(
-                f"- ({c['lectureTitle']} — {c['reference']}): {c['text'][:220].strip()}"
-                for c in context_chunks[:3]
+                f"- [Source {i}] ({c['lectureTitle']} — {c['reference']}): {c['text'][:220].strip()}"
+                for i, c in enumerate(context_chunks[:3], 1)
             )
             if context_chunks
             else "[From Your Lectures]\n- No direct excerpt matched in your uploaded lectures."
@@ -584,9 +658,11 @@ def answer_grounded_question(
         )
 
     top = context_chunks[0]
+    if response_style == "hint":
+        return f"[Source 1] Look at {top['reference']} in {top['lectureTitle']}. Which definition there connects the key terms in your question?"
     supporting = "\n".join(
-        f"- ({c['lectureTitle']} — {c['reference']}): {c['text'][:240].strip()}"
-        for c in context_chunks[:3]
+        f"- [Source {i}] ({c['lectureTitle']} — {c['reference']}): {c['text'][:240].strip()}"
+        for i, c in enumerate(context_chunks[:3], 1)
     )
     return (
         f"Based on \"{top['lectureTitle']}\" ({top['reference']}):\n\n"
@@ -619,12 +695,7 @@ def generate_lecture_summary(
     resolved_mode = mode if mode in _SUMMARY_MODE_PROMPTS else "detailed"
     active_client = _get_client(client)
 
-    context = "\n\n".join(
-        f"[{seg.get('reference', '')} | {seg.get('label', '')}]\n{seg.get('text', '')}"
-        for seg in segments[:40]
-    )[:30_000]
-    if not context:
-        context = extracted_text[:30_000]
+    context = source_context(segments, extracted_text)
 
     if active_client is not None and context.strip():
         prompt = (
@@ -664,7 +735,7 @@ def generate_lecture_summary(
                     ],
                 }
         except Exception as exc:
-            logger.warning("Gemini multi-mode summary failed; using deterministic fallback: %s", exc)
+            logger.warning("Gemini multi-mode summary failed; using deterministic fallback: %s", type(exc).__name__)
 
     sentences = [
         s.strip()
@@ -699,7 +770,7 @@ def generate_lecture_summary(
             "content": str(seg.get("text") or "")[:360].strip(),
             "sourceRef": str(seg.get("reference") or ""),
         }
-        for idx, seg in enumerate(segments[:10], start=1)
+        for idx, seg in enumerate(sample_sections(segments, 10), start=1)
         if str(seg.get("text") or "").strip()
     ]
     return {
@@ -734,7 +805,7 @@ def build_deterministic_study_note(
     source_references: list[str] = []
 
     seen_refs: set[str] = set()
-    for seg in segments[:25]:
+    for seg in sample_sections(segments, 25):
         label = str(seg.get("label") or "Section").strip()
         ref = str(seg.get("reference") or "").strip()
         text = str(seg.get("text") or "").strip()
@@ -854,12 +925,7 @@ def generate_structured_study_note(
 ) -> dict[str, Any]:
     """Generate comprehensive structured study notes using Gemini or deterministic fallback."""
     active_client = _get_client(client)
-    context = "\n\n".join(
-        f"[{seg.get('reference', '')} | {seg.get('label', '')}]\n{seg.get('text', '')}"
-        for seg in segments[:40]
-    )[:30_000]
-    if not context:
-        context = extracted_text[:30_000]
+    context = source_context(segments, extracted_text)
 
     if active_client is not None and context.strip():
         prompt = (
@@ -950,7 +1016,7 @@ def generate_structured_study_note(
                     "source_references": list(parsed.source_references),
                 }
         except Exception as exc:
-            logger.warning("Gemini structured note generation failed; using deterministic builder: %s", exc)
+            logger.warning("Gemini structured note generation failed; using deterministic builder: %s", type(exc).__name__)
 
     return build_deterministic_study_note(
         title=title,
@@ -988,7 +1054,7 @@ class GeneratedCustomQuizQuestion(BaseModel):
     topic: str = ""
     question: str
     options: list[str] = Field(default_factory=list)
-    correct_index: int = 0
+    correct_index: int | None = None
     correct_answer: str = ""
     explanation: str = ""
     source_ref: str = ""
@@ -1017,10 +1083,7 @@ def generate_custom_flashcards(
 ) -> list[dict[str, Any]]:
     """Generate targeted active-recall flashcards grounded in a lecture."""
     active_client = _get_client(client)
-    context = "\n\n".join(
-        f"[{seg.get('reference', '')} | {seg.get('label', '')}]\n{seg.get('text', '')}"
-        for seg in segments[:30]
-    )[:24_000] or extracted_text[:24_000]
+    context = source_context(segments, extracted_text, topic)
 
     if active_client is not None and context.strip():
         topic_clause = f" concentrating on topic '{topic}'" if topic.strip() else ""
@@ -1059,7 +1122,7 @@ def generate_custom_flashcards(
                     if c.front.strip() and c.back.strip()
                 ]
         except Exception as exc:
-            logger.warning("Gemini flashcard generation failed; using deterministic cards: %s", exc)
+            logger.warning("Gemini flashcard generation failed; using deterministic cards: %s", type(exc).__name__)
 
     results: list[dict[str, Any]] = []
     source_segs = [s for s in segments if str(s.get("text") or "").strip()]
@@ -1136,10 +1199,7 @@ def generate_custom_quiz(
     ] or ["mcq"]
 
     active_client = _get_client(client)
-    context = "\n\n".join(
-        f"[{seg.get('reference', '')} | {seg.get('label', '')}]\n{seg.get('text', '')}"
-        for seg in segments[:35]
-    )[:26_000] or extracted_text[:26_000]
+    context = source_context(segments, extracted_text, topic)
 
     if active_client is not None and context.strip():
         type_list = ", ".join(requested_types)
@@ -1175,7 +1235,7 @@ def generate_custom_quiz(
                     "questions": [q.model_dump() for q in parsed.questions[:question_count]],
                 }
         except Exception as exc:
-            logger.warning("Gemini custom quiz failed; using deterministic quiz: %s", exc)
+            logger.warning("Gemini custom quiz failed; using deterministic quiz: %s", type(exc).__name__)
 
     pool = [s for s in segments if str(s.get("text") or "").strip()]
     if topic.strip():
@@ -1204,25 +1264,27 @@ def generate_custom_quiz(
             for s in re.split(r"(?<=[.!?])\s+", seg_text)
             if len(s.strip()) > 15
         ]
-        sentence = (sentences[0] if sentences else seg_text[:180]).rstrip(".")
+        sentence = (sentences[(idx // len(pool)) % len(sentences)] if sentences else seg_text[:180]).rstrip(".")
         q_topic = (topic or label or subject)[:150]
 
         if qtype == "true_false":
+            negate = sum(q["question_type"] == qtype for q in questions) % 2 == 1
+            prefix = "The passage does not state the following" if negate else "The passage states the following"
             questions.append(
                 {
                     "question_type": "true_false",
                     "topic": q_topic,
-                    "question": f"True or False: {sentence}.",
+                    "question": f"True or False? {prefix} — {sentence}.",
                     "options": ["True", "False"],
-                    "correct_index": 0,
-                    "correct_answer": "True",
+                    "correct_index": int(negate),
+                    "correct_answer": "False" if negate else "True",
                     "explanation": f"Verified directly in {ref}: {sentence}.",
                     "source_ref": ref,
                 }
             )
         elif qtype == "fill_blank":
             words = [w.strip(".,;:()") for w in sentence.split() if len(w.strip(".,;:()")) >= 5]
-            target_word = words[min(2, len(words) - 1)] if words else "concept"
+            target_word = words[min(2, len(words) - 1)] if words else sentence.split()[0]
             blanked = sentence.replace(target_word, "_____", 1)
             questions.append(
                 {
@@ -1257,53 +1319,28 @@ def generate_custom_quiz(
                 }
             )
         elif qtype == "numerical":
-            nums = re.findall(r"\b\d+(?:\.\d+)?\b", seg_text)
-            if nums:
-                ans = nums[0]
-                questions.append(
-                    {
-                        "question_type": "numerical",
-                        "topic": q_topic,
-                        "question": f"Which numeric value appears in '{label}' ({sentence[:90]}...)?",
-                        "options": [ans, f"{float(ans) + 2:g}", f"{max(0.0, float(ans) - 1):g}", "100"],
-                        "correct_index": 0,
-                        "correct_answer": ans,
-                        "explanation": f"Stated in {ref}: {sentence}.",
-                        "source_ref": ref,
-                    }
-                )
-            else:
-                questions.append(
-                    {
-                        "question_type": "numerical",
-                        "topic": q_topic,
-                        "question": f"How many primary concepts are emphasized in {label}?",
-                        "options": [sentence[:110], "Zero core principles", "Only historical dates", "Unbounded random parameters"],
-                        "correct_index": 0,
-                        "correct_answer": sentence[:110],
-                        "explanation": f"Grounded in {ref}: {sentence}.",
-                        "source_ref": ref,
-                    }
-                )
+            match = re.search(r"(?<!\w)[+-]?\d+(?:\.\d+)?\b", sentence)
+            if not match:
+                continue
+            ans = match.group()
+            stem = sentence[:match.start()] + "_____" + sentence[match.end():]
+            questions.append({
+                "question_type": qtype, "topic": q_topic,
+                "question": f"Enter the missing number: {stem}",
+                "options": [], "correct_index": 0, "correct_answer": ans,
+                "explanation": f"{ref} — {sentence}", "source_ref": ref,
+            })
         else:
-            snippet = sentence[:140]
-            questions.append(
-                {
-                    "question_type": "mcq",
-                    "topic": q_topic,
-                    "question": f"Which option accurately captures '{label}' ({difficulty})?",
-                    "options": [
-                        f"{snippet}.",
-                        f"It contradicts core principles of {subject}.",
-                        "It states the mechanism plays no role.",
-                        "It applies exclusively outside academic study.",
-                    ],
-                    "correct_index": 0,
-                    "correct_answer": f"{snippet}.",
-                    "explanation": f"Supported by {ref}: {snippet}.",
-                    "source_ref": ref,
-                }
-            )
+            exercise = _cloze(sentence, extracted_text[:12000], idx // len(pool))
+            if not exercise:
+                continue
+            stem, options = exercise
+            questions.append({
+                "question_type": "mcq", "topic": q_topic,
+                "question": f"Complete the passage from {ref}: {stem}",
+                "options": options, "correct_index": 0, "correct_answer": options[0],
+                "explanation": f"{ref} — {sentence}", "source_ref": ref,
+            })
 
     quiz_title = f"{title} — {topic} Assessment" if topic.strip() else f"{title} — {difficulty} Practice"
     return {
@@ -1322,10 +1359,7 @@ def generate_concept_map(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Generate hierarchical concept_nodes and concept_edges for React Flow."""
     active_client = _get_client(client)
-    context = "\n\n".join(
-        f"[{seg.get('reference', '')} | {seg.get('label', '')}]\n{seg.get('text', '')}"
-        for seg in segments[:25]
-    )[:24_000] or extracted_text[:24_000]
+    context = source_context(segments, extracted_text)
 
     if active_client is not None and context.strip():
         prompt = (
@@ -1355,13 +1389,13 @@ def generate_concept_map(
                     [e.model_dump() for e in parsed.edges],
                 )
         except Exception as exc:
-            logger.warning("Gemini concept map generation failed; using deterministic map: %s", exc)
+            logger.warning("Gemini concept map generation failed; using deterministic map: %s", type(exc).__name__)
 
     nodes: list[dict[str, Any]] = [
         {"id": "root", "label": title[:48], "x": 260, "y": 20, "kind": "root"}
     ]
     edges: list[dict[str, Any]] = []
-    branches = segments[:5] if segments else [{"label": subject, "reference": "Core", "text": extracted_text[:200]}]
+    branches = sample_sections(segments, 5) if segments else [{"label": subject, "reference": "Core", "text": extracted_text[:200]}]
     spacing = 520 / max(1, len(branches))
     for idx, seg in enumerate(branches, start=1):
         branch_id = f"branch-{idx}"

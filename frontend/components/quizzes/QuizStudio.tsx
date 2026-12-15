@@ -37,6 +37,8 @@ import {
   fetchQuizzes,
   generateQuiz,
   submitQuizAttempt,
+  beginQuiz,
+  saveQuizDraft,
 } from "@/lib/services/study-service";
 import type {
   QuizAttemptHistoryItem,
@@ -56,6 +58,7 @@ const QUESTION_TYPE_OPTIONS: { value: QuizQuestionType; label: string }[] = [
   { value: "true_false", label: "True / False" },
   { value: "fill_blank", label: "Fill-in-the-Blank" },
   { value: "short_answer", label: "Short Answer" },
+  { value: "long_answer", label: "Long Answer" },
   { value: "conceptual", label: "Conceptual" },
   { value: "numerical", label: "Numerical" },
 ];
@@ -65,6 +68,13 @@ function formatDuration(seconds: number): string {
   const mins = Math.floor(safe / 60);
   const secs = safe % 60;
   return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
+
+function setResumeUrl(id: string) {
+  const url = new URL(window.location.href);
+  if (id) url.searchParams.set("resumeQuiz", id);
+  else url.searchParams.delete("resumeQuiz");
+  window.history.replaceState(null, "", url);
 }
 
 export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
@@ -99,6 +109,10 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
   const [attemptResult, setAttemptResult] = useState<SubmitQuizResponse | null>(
     null
   );
+  const [runId, setRunId] = useState("");
+  const [draftWarning, setDraftWarning] = useState("");
+  const draftVersion = useRef(Promise.resolve(0));
+  const startedAt = useRef(0);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [bestScores, setBestScores] = useState<Record<string, number>>({});
 
@@ -118,6 +132,36 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
   const [generatingQuiz, setGeneratingQuiz] = useState(false);
   const autoSubmittedRef = useRef(false);
 
+  const startQuiz = useCallback(async (quiz: Quiz, mode: QuizAttemptMode = quiz.quizMode ?? "practice") => {
+    try {
+      const run = isMockModeEnabled() ? undefined : await beginQuiz(quiz.id, mode);
+      if (run) setResumeUrl(quiz.id);
+      autoSubmittedRef.current = false;
+      startedAt.current = Date.now() - (run?.elapsedSeconds ?? 0) * 1000;
+      draftVersion.current = Promise.resolve(run?.version ?? 0);
+      setDraftWarning("");
+      setRunId(run?.runId ?? "");
+      setQuizMode(run?.mode ?? mode);
+      setActiveQuiz(quiz);
+      const index = Math.min(run?.index ?? 0, Math.max(0, quiz.questions.length - 1));
+      const qid = quiz.questions[index]?.id;
+      setQuestionIndex(index);
+      setSelectedOption(run?.answers?.[qid] ?? null);
+      setTextAnswer(run?.textAnswers?.[qid] ?? "");
+      setCheckedResult(null);
+      setChecking(false);
+      setSubmitting(false);
+      setSubmitError("");
+      setAnswers(run?.answers ?? {});
+      setTextAnswers(run?.textAnswers ?? {});
+      setAttemptResult(null);
+      setElapsedSeconds(run?.elapsedSeconds ?? 0);
+    } catch (error) {
+      setLoadError(extractApiErrorMessage(error).message);
+      setActiveQuiz(null);
+    }
+  }, []);
+
   useEffect(() => {
     if (mockMode) {
       return;
@@ -134,15 +178,10 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
         setLectures(readyLectures);
         setAttempts(loadedAttempts);
         setGenLectureId(initialLectureId || readyLectures[0]?.id || "");
-        if (initialLectureId) {
-          const match = loadedQuizzes.find(
-            (q) => q.lectureId === initialLectureId
-          );
-          if (match) {
-            setActiveQuiz(match);
-          }
-        }
         setLoadError("");
+        const resume = new URL(window.location.href).searchParams.get("resumeQuiz");
+        const match = loadedQuizzes.find(q => resume ? q.id === resume : q.lectureId === initialLectureId);
+        if (match) void startQuiz(match);
       })
       .catch((err) => {
         if (!cancelled) {
@@ -158,7 +197,7 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
     return () => {
       cancelled = true;
     };
-  }, [initialLectureId, mockMode]);
+  }, [initialLectureId, mockMode, startQuiz]);
 
   const submitFinalAnswers = useCallback(
     async (
@@ -173,6 +212,7 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
       try {
         const result = await submitQuizAttempt({
           quizId: activeQuiz.id,
+          runId: runId || undefined,
           answers: finalAnswers,
           textAnswers: finalTextAnswers,
           elapsedSeconds,
@@ -181,11 +221,12 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
         setBestScores((prev) => ({
           ...prev,
           [activeQuiz.id]: Math.max(
-            prev[activeQuiz.id] ?? 0,
+            prev[activeQuiz.id] ?? activeQuiz.bestScore ?? 0,
             result.scorePercent
           ),
         }));
         setAttemptResult(result);
+        if (!mockMode) setResumeUrl("");
         if (!mockMode) {
           void fetchQuizAttempts()
             .then((rows) => setAttempts(rows))
@@ -197,7 +238,7 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
         setSubmitting(false);
       }
     },
-    [activeQuiz, elapsedSeconds, mockMode, quizMode, submitting]
+    [activeQuiz, elapsedSeconds, mockMode, quizMode, submitting, runId]
   );
 
   useEffect(() => {
@@ -206,7 +247,7 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
     }
 
     const interval = setInterval(() => {
-      setElapsedSeconds((prev) => prev + 1);
+      setElapsedSeconds(Math.max(0, Math.floor((Date.now() - startedAt.current) / 1000)));
     }, 1000);
 
     return () => clearInterval(interval);
@@ -224,7 +265,7 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
     ) {
       return;
     }
-    autoSubmittedRef.current = true;
+
     const currentQuestion = activeQuiz.questions[questionIndex];
     let mergedAnswers = answers;
     let mergedTextAnswers = textAnswers;
@@ -240,6 +281,7 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
       }
     }
     const timer = window.setTimeout(() => {
+      autoSubmittedRef.current = true;
       void submitFinalAnswers(mergedAnswers, mergedTextAnswers);
     }, 0);
     return () => window.clearTimeout(timer);
@@ -257,22 +299,37 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
     timeLimitSeconds,
   ]);
 
-  function startQuiz(quiz: Quiz, mode: QuizAttemptMode = quiz.quizMode ?? quizMode) {
-    autoSubmittedRef.current = false;
-    setQuizMode(mode);
-    setActiveQuiz(quiz);
-    setQuestionIndex(0);
-    setSelectedOption(null);
-    setTextAnswer("");
-    setCheckedResult(null);
-    setChecking(false);
-    setSubmitting(false);
-    setSubmitError("");
-    setAnswers({});
-    setTextAnswers({});
-    setAttemptResult(null);
-    setElapsedSeconds(0);
+  useEffect(() => {
+    if (!runId || !activeQuiz || submitting || attemptResult) return;
+    const question = activeQuiz.questions[questionIndex];
+    if (!question) return;
+    const timer = window.setTimeout(() => {
+      draftVersion.current = draftVersion.current.then(async version => {
+        try {
+          const next = await saveQuizDraft(activeQuiz.id, {
+            runId, mode: quizMode, elapsedSeconds: 0, version, index: questionIndex,
+            answers: selectedOption === null ? answers : {...answers, [question.id]: selectedOption},
+            textAnswers: question.options.length ? textAnswers : {...textAnswers, [question.id]: textAnswer}
+          });
+          setDraftWarning("");
+          return next;
+        } catch (error) {
+          setDraftWarning("Draft not saved. " + extractApiErrorMessage(error).message);
+          return version;
+        }
+      });
+    }, selectedOption === null ? 250 : 0);
+    return () => window.clearTimeout(timer);
+  }, [answers, textAnswers, questionIndex, selectedOption, textAnswer, activeQuiz, quizMode, runId, submitting, attemptResult]);
+
+
+
+  function exitQuiz() {
+    setActiveQuiz(null);
+    if (!mockMode) setResumeUrl("");
   }
+
+
 
   function toggleQuestionType(qtype: QuizQuestionType) {
     setGenTypes((prev) =>
@@ -418,7 +475,7 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
           <div>
             <h1 className="text-3xl font-bold text-foreground">Quizzes</h1>
             <p className="mt-1.5 text-muted-foreground">
-              Generate customizable multi-format practice quizzes or timed examinations with weak-topic tracking.
+              Practice on your own or try a timed self-test. Opening an unfinished quiz resumes its saved mode and timer.
             </p>
           </div>
 
@@ -711,6 +768,19 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
                       {item.subject} · {item.mode} · {item.correctCount}/
                       {item.totalQuestions} correct · {formatDuration(item.elapsedSeconds)}
                     </p>
+                    {item.missed?.map(result => {
+                      const quiz = quizzes.find(q => q.id === item.quizId);
+                      const question = quiz?.questions.find(q => q.id === result.questionId);
+                      if (!quiz || !question) return null;
+                      return <details key={result.questionId} className="mt-2 max-w-xl">
+                        <summary className="cursor-pointer">Review missed question · {result.sourceRef}</summary>
+                        <p>{question.question}</p>
+                        <p className="mt-2">Your answer was {result.answerText || question.options[result.selectedIndex ?? -1] || "blank"}</p>
+                        <p>Expected {result.correctAnswer}</p>
+                        <p>{result.explanation}</p>
+                        <Button variant="outline" size="sm" onClick={() => startQuiz(quiz, "practice")}>Retry this quiz</Button>
+                      </details>;
+                    })}
                     {item.weakTopics.length > 0 && (
                       <div className="mt-1 flex flex-wrap items-center gap-1.5">
                         <span className="inline-flex items-center gap-1 text-[11px] text-amber-600 dark:text-amber-400">
@@ -793,7 +863,7 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setActiveQuiz(null)}
+                onClick={exitQuiz}
               >
                 All Quizzes
               </Button>
@@ -809,8 +879,8 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
           {activeQuiz.questions.map((question, idx) => {
             const graded = resultMap.get(question.id);
             const hasOptions = question.options.length > 0;
-            const userChoice = graded?.selectedIndex ?? answers[question.id];
-            const userText = graded?.answerText ?? textAnswers[question.id];
+            const userChoice = graded ? graded.selectedIndex : answers[question.id];
+            const userText = graded ? graded.answerText : textAnswers[question.id];
             const resolvedCorrectIndex =
               graded?.correctIndex ?? question.correctIndex ?? 0;
             const resolvedCorrectAnswer =
@@ -856,6 +926,11 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
                     </span>
                   </p>
 
+                  {!hasOptions && !isCorrect && userText && question.questionType !== "numerical" && (
+                    <p className="text-sm text-muted-foreground">
+                      No exact match. Compare the ideas in your answer with the source. Different wording can still be valid.
+                    </p>
+                  )}
                   {resolvedExplanation && (
                     <p className="rounded-lg bg-muted/50 p-3 text-xs leading-5 text-muted-foreground">
                       {resolvedExplanation}
@@ -881,7 +956,7 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
           <Button
             type="button"
             variant="outline"
-            onClick={() => setActiveQuiz(null)}
+            onClick={exitQuiz}
           >
             All Quizzes
           </Button>
@@ -942,7 +1017,7 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
             type="button"
             variant="ghost"
             size="sm"
-            onClick={() => setActiveQuiz(null)}
+            onClick={exitQuiz}
           >
             Exit
           </Button>
@@ -956,7 +1031,7 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
           </span>
           <span>Source: {currentQuestion.sourceRef}</span>
         </div>
-        <Progress value={progressValue} />
+        <Progress aria-label="Quiz progress" value={progressValue} />
       </div>
 
       <Card className="rounded-2xl py-6 shadow-sm">
@@ -990,7 +1065,7 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
                   <button
                     key={`${currentQuestion.id}-opt-${idx}`}
                     type="button"
-                    disabled={isChecked || submitting}
+                    disabled={isChecked || submitting || remainingSeconds === 0}
                     onClick={() => setSelectedOption(idx)}
                     className={`flex w-full items-center gap-3 rounded-xl border p-4 text-left text-sm transition ${optionStyle}`}
                   >
@@ -1013,7 +1088,7 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
               <Textarea
                 id="open-answer-input"
                 rows={currentQuestion.questionType === "long_answer" ? 5 : 3}
-                disabled={isChecked || submitting}
+                disabled={isChecked || submitting || remainingSeconds === 0}
                 value={textAnswer}
                 onChange={(e) => setTextAnswer(e.target.value)}
                 placeholder="Type your response grounded in the lecture..."
@@ -1032,6 +1107,8 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
             </div>
           )}
 
+          {draftWarning && !submitError && <p role="alert">{draftWarning}</p>}
+          {remainingSeconds === 0 && submitError && <Button onClick={() => submitFinalAnswers(answers, textAnswers)}>Retry submission</Button>}
           {submitError && (
             <p
               role="alert"

@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_current_user
+from app.core.rate_limit import enforce_study_budget
 from app.db.dependencies import get_db
 from app.models.document import Document
 from app.models.tutor import StudyActivityLog, TutorMessage
@@ -64,8 +65,16 @@ def ask_tutor(
     doc_id = _resolve_optional_lecture_id(
         payload.lecture_id, current_user.id, db
     )
-    gemini_client = getattr(request.app.state, "gemini_client", None)
+    enforce_study_budget(request, current_user.id)
+    gemini_client = False if current_user.local_only else getattr(request.app.state, "gemini_client", None)
 
+    previous = db.scalar(select(TutorMessage.content).where(
+        TutorMessage.user_id == current_user.id,
+        TutorMessage.document_id == doc_id,
+        TutorMessage.thread_id == payload.thread_id,
+        TutorMessage.mode == payload.mode,
+        TutorMessage.role == "user",
+    ).order_by(TutorMessage.id.desc()).limit(1))
     answer, citations = ask_tutor_with_rag(
         db=db,
         user_id=current_user.id,
@@ -75,10 +84,12 @@ def ask_tutor(
         mode=payload.mode,
         response_style=payload.response_style,
         gemini_client=gemini_client,
+        previous_question=previous or "",
     )
 
     db.add(
         TutorMessage(
+            thread_id=payload.thread_id,
             user_id=current_user.id,
             document_id=doc_id,
             role="user",
@@ -90,6 +101,7 @@ def ask_tutor(
     )
     db.add(
         TutorMessage(
+            thread_id=payload.thread_id,
             user_id=current_user.id,
             document_id=doc_id,
             role="assistant",
@@ -104,7 +116,7 @@ def ask_tutor(
             user_id=current_user.id,
             document_id=doc_id,
             activity_type="tutor_ask",
-            duration_seconds=60,
+            duration_seconds=0,
             cards_count=0,
         )
     )
@@ -123,18 +135,26 @@ def get_tutor_history(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
     lecture_id: str | None = Query(default=None),
+    thread_id: str | None = Query(default=None, max_length=64),
+    limit: int = Query(default=100, ge=1, le=200),
+    before: int | None = Query(default=None),
 ):
     """Return persisted AI tutor chat history for the user or a specific lecture."""
     doc_id = _resolve_optional_lecture_id(lecture_id, current_user.id, db)
     stmt = select(TutorMessage).where(TutorMessage.user_id == current_user.id)
+    if before is not None:
+        stmt = stmt.where(TutorMessage.id < before)
+    if thread_id:
+        stmt = stmt.where(TutorMessage.thread_id == thread_id, TutorMessage.document_id == doc_id)
     if doc_id is not None:
         stmt = stmt.where(TutorMessage.document_id == doc_id)
-    stmt = stmt.order_by(TutorMessage.created_at.asc(), TutorMessage.id.asc())
+    stmt = stmt.order_by(TutorMessage.id.desc()).limit(limit)
 
     messages = db.scalars(stmt).all()
     return [
         TutorHistoryMessageResponse(
             id=str(m.id),
+            threadId=m.thread_id,
             role="user" if m.role == "user" else "assistant",
             content=m.content,
             timestamp=format_uploaded_at(m.created_at),
@@ -142,5 +162,22 @@ def get_tutor_history(
             responseStyle=getattr(m, "response_style", "explanation") or "explanation",  # type: ignore[arg-type]
             citations=[TutorCitationSchema(**c) for c in (m.citations or [])],
         )
-        for m in messages
+        for m in reversed(messages)
     ]
+
+@router.get("/threads")
+def list_threads(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    lecture_id: str | None = None,
+):
+    from sqlalchemy import func
+
+    doc_id = _resolve_optional_lecture_id(lecture_id, current_user.id, db)
+    latest = select(func.max(TutorMessage.id)).where(
+        TutorMessage.user_id == current_user.id, TutorMessage.document_id == doc_id,
+        TutorMessage.role == "user",
+    ).group_by(TutorMessage.thread_id)
+    rows = db.scalars(select(TutorMessage).where(TutorMessage.id.in_(latest))
+                      .order_by(TutorMessage.id.desc()).limit(50))
+    return [{"id": row.thread_id, "title": row.content[:80]} for row in rows]

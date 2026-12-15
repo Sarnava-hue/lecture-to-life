@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -10,7 +10,7 @@ from app.core.security import decode_access_token
 from app.db.dependencies import get_db
 from app.models.user import User, UserSession
 
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/token")
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/token", auto_error=False)
 
 
 def _as_utc(dt: datetime) -> datetime:
@@ -20,10 +20,17 @@ def _as_utc(dt: datetime) -> datetime:
 
 
 def get_current_token_payload(
-    token: Annotated[str, Depends(oauth2_scheme)],
+    request: Request,
+    token: Annotated[str | None, Depends(oauth2_scheme)],
 ) -> dict:
     """Decode and validate the Bearer access JWT payload."""
-    payload = decode_access_token(token)
+    preview = request.method == "GET" and request.url.path.endswith("/preview")
+    if not token and preview:
+        token = request.cookies.get("ltl_media")
+    payload = decode_access_token(token) if token else None
+    if payload and "preview" in payload:
+        if not preview or request.url.path != payload["preview"]:
+            payload = None
     if payload is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

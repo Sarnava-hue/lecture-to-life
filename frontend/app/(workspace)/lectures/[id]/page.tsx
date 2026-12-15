@@ -48,6 +48,7 @@ export default function LectureDetailPage() {
   const [loading, setLoading] = useState(!mockMode);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [actionError, setActionError] = useState("");
 
   const reloadSession = useCallback(async () => {
@@ -82,8 +83,10 @@ export default function LectureDetailPage() {
           setJobs(loadedJobs);
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (!cancelled) {
+          const problem = extractApiErrorMessage(err);
+          setLoadError(problem.status === 404 ? "" : problem.message);
           setLecture(null);
         }
       })
@@ -109,20 +112,24 @@ export default function LectureDetailPage() {
     }
 
     let cancelled = false;
+    let checking = false;
     const timer = window.setInterval(() => {
+      if (checking || document.hidden) return;
+      checking = true;
       void fetchLectureStatus(id)
         .then((statusRes) => {
           if (cancelled) {
             return;
           }
           if (statusRes.status === "ready" || statusRes.status === "failed") {
-            void reloadSession();
+            return reloadSession();
           } else {
             setLecture((prev) =>
               prev
                 ? {
                     ...prev,
                     status: statusRes.status,
+                    latestJob: prev.latestJob ? { ...prev.latestJob, canRecover: statusRes.can_recover, progress: statusRes.progress ?? prev.latestJob.progress, attempts: statusRes.attempts ?? prev.latestJob.attempts } : null,
                     processingStage: statusRes.stage ?? prev.processingStage,
                     processingAttempts:
                       statusRes.attempts ?? prev.processingAttempts,
@@ -133,7 +140,7 @@ export default function LectureDetailPage() {
         })
         .catch(() => {
           // Keep polling until next tick.
-        });
+        }).finally(() => { checking = false; });
     }, 2500);
 
     return () => {
@@ -142,14 +149,14 @@ export default function LectureDetailPage() {
     };
   }, [activeStatus, id, mockMode, reloadSession]);
 
-  async function handleRetry() {
+  async function handleRetry(transcript?: string | null) {
     if (!lecture) {
       return;
     }
     setRetrying(true);
     setActionError("");
     try {
-      await reprocessLecture(lecture.id);
+      await reprocessLecture(lecture.id, undefined, transcript);
       await reloadSession();
     } catch (err) {
       setActionError(extractApiErrorMessage(err).message);
@@ -179,14 +186,15 @@ export default function LectureDetailPage() {
 
           <div>
             <h1 className="text-xl font-bold text-foreground">
-              Lecture not found
+              {loadError ? "Could not load this study session" : "Lecture not found"}
             </h1>
             <p className="mt-1.5 text-sm text-muted-foreground">
-              We couldn&apos;t find a study session for that lecture ID.
+              {loadError || "We couldn’t find a study session for that lecture ID."}
             </p>
           </div>
 
           <div className="flex flex-wrap justify-center gap-3 pt-2">
+            {loadError && <Button onClick={() => window.location.reload()}>Try again</Button>}
             <Button
               render={<Link href="/lectures" />}
               nativeButton={false}
@@ -205,7 +213,7 @@ export default function LectureDetailPage() {
     );
   }
 
-  const latestJob = jobs[0] ?? lecture.latestJob ?? null;
+  const latestJob = lecture.latestJob ?? jobs[0] ?? null;
 
   return (
     <div className="space-y-6">
@@ -248,8 +256,8 @@ export default function LectureDetailPage() {
 
                 {latestJob && (
                   <span className="text-xs text-muted-foreground">
-                    {latestJob.queueBackend} · stage: {latestJob.stage} · attempt{" "}
-                    {latestJob.attempts}/{latestJob.maxAttempts}
+                    {latestJob.status === "ready" ? String(latestJob.details?.generation ?? "Study materials ready") :
+                      `${latestJob.stage} · attempt ${latestJob.attempts} of ${latestJob.maxAttempts}`}
                   </span>
                 )}
               </div>
@@ -272,8 +280,7 @@ export default function LectureDetailPage() {
               size="sm"
               disabled={
                 retrying ||
-                lecture.status === "pending" ||
-                lecture.status === "processing"
+                ((lecture.status === "pending" || lecture.status === "processing") && !latestJob?.canRecover)
               }
               onClick={() => void handleRetry()}
             >
@@ -349,6 +356,33 @@ export default function LectureDetailPage() {
         </div>
       )}
 
+      {!mockMode && (lecture.status === "ready" || lecture.status === "failed") && (
+        <details key={lecture.id + lecture.latestJob?.id} className="rounded-xl border bg-card px-4 py-3 text-sm">
+          <summary className="cursor-pointer font-medium">
+            {lecture.hasTranscriptOverride ? "Edit your supplied transcript" : "Supply a transcript or correct the extracted text"}
+          </summary>
+          <form className="mt-3 space-y-3" onSubmit={event => {
+            event.preventDefault();
+            const transcript = String(new FormData(event.currentTarget).get("transcript") || "");
+            if (transcript.trim()) void handleRetry(transcript);
+          }}>
+            <p className="text-muted-foreground">
+              Paste plain text with a blank line between sections. Processing will use this text in place
+              of extraction until you switch back to the original file. Your original, notes, cards and
+              quizzes stay saved. Existing study materials may refer to earlier sections.
+            </p>
+            <textarea name="transcript" aria-label="Corrected lecture transcript" required rows={8}
+              className="w-full rounded-lg border bg-background p-3"
+              defaultValue={lecture.segments.map(segment => segment.text).join("\n\n")} />
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" disabled={retrying}>Process transcript</Button>
+              {lecture.hasTranscriptOverride && <Button type="button" variant="outline" disabled={retrying}
+                onClick={() => void handleRetry(null)}>Extract from original file</Button>}
+            </div>
+          </form>
+        </details>
+      )}
+
       {actionError && (
         <div
           role="alert"
@@ -358,7 +392,7 @@ export default function LectureDetailPage() {
         </div>
       )}
 
-      <LectureDetailTabs lecture={lecture} flashcards={lectureFlashcards} />
+      <LectureDetailTabs key={`${lecture.id}-${lecture.latestJob?.id}-${lecture.status}`} lecture={lecture} flashcards={lectureFlashcards} />
 
       <MaterialPreviewDialog
         lecture={previewOpen ? lecture : null}

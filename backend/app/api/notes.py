@@ -6,10 +6,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.dependencies import get_current_user
+from app.core.rate_limit import enforce_study_budget
 from app.db.dependencies import get_db
 from app.models.document import Document
 from app.models.study_note import StudyNote
-from app.models.tutor import StudyActivityLog
 from app.models.user import User
 from app.schemas.document import format_uploaded_at
 from app.schemas.notes import (
@@ -17,6 +17,7 @@ from app.schemas.notes import (
     StudyNoteResponse,
     UpdateStudyNoteRequest,
 )
+from app.schemas.study import study_level
 from app.services.export_service import (
     export_note_to_docx_bytes,
     export_note_to_pdf_bytes,
@@ -40,7 +41,7 @@ def _note_to_response(note: StudyNote, document: Document | None = None) -> Stud
         subject=subject,
         title=note.title or f"{lecture_title} — Study Notes",
         summaryMode=note.summary_mode,  # type: ignore[arg-type]
-        explanationLevel=note.explanation_level,  # type: ignore[arg-type]
+        explanationLevel=study_level(note.explanation_level),  # type: ignore[arg-type]
         summaryText=note.summary_text or "",
         sections=list(note.sections or []),
         definitions=list(note.definitions or []),
@@ -102,14 +103,17 @@ def _note_matches_query(note: StudyNote, q_lower: str) -> bool:
 def list_study_notes(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=200),
     lecture_id: str | None = Query(default=None),
     q: str | None = Query(default=None),
 ):
     """List structured study notes belonging to the authenticated user."""
     stmt = (
         select(StudyNote)
-        .options(selectinload(StudyNote.document))
-        .where(StudyNote.user_id == current_user.id)
+        .join(Document, StudyNote.document_id == Document.id)
+        .options(selectinload(StudyNote.document).load_only(Document.id, Document.title, Document.filename, Document.subject))
+        .where(StudyNote.user_id == current_user.id, Document.is_archived.is_(False))
     )
     if lecture_id:
         try:
@@ -122,12 +126,12 @@ def list_study_notes(
         stmt = stmt.where(StudyNote.document_id == doc_id)
 
     notes = db.scalars(
-        stmt.order_by(StudyNote.updated_at.desc(), StudyNote.id.desc())
+        (stmt if q and q.strip() else stmt.limit(limit).offset(offset)).order_by(StudyNote.updated_at.desc(), StudyNote.id.desc())
     ).all()
 
     if q and q.strip():
         q_lower = q.strip().lower()
-        notes = [n for n in notes if _note_matches_query(n, q_lower)]
+        notes = [n for n in notes if _note_matches_query(n, q_lower)][offset:offset + limit]
 
     return [_note_to_response(note) for note in notes]
 
@@ -164,8 +168,11 @@ def generate_study_note(
             detail="Lecture not found.",
         )
 
-    level = payload.explanation_level or current_user.preferred_explanation_level
-    gemini_client = getattr(request.app.state, "gemini_client", None)
+    if document.status != "ready":
+        raise HTTPException(409, "Finish extraction before generating notes.")
+    level = payload.explanation_level or study_level(current_user.preferred_explanation_level)
+    enforce_study_budget(request, current_user.id)
+    gemini_client = False if current_user.local_only else getattr(request.app.state, "gemini_client", None)
 
     structured = generate_structured_study_note(
         title=document.title or document.filename,
@@ -202,15 +209,6 @@ def generate_study_note(
         custom_markdown="",
     )
     db.add(note)
-    db.add(
-        StudyActivityLog(
-            user_id=current_user.id,
-            document_id=document.id,
-            activity_type="study_note_generated",
-            duration_seconds=90,
-            cards_count=0,
-        )
-    )
     db.commit()
     db.refresh(note)
 
@@ -238,6 +236,9 @@ def update_study_note(
     """Edit structured note content, highlights, annotations, or custom markdown."""
     note = _get_owned_note_or_404(note_id, current_user.id, db)
 
+    db.refresh(note, with_for_update=True)
+    if payload.expected_update and payload.expected_update != format_uploaded_at(note.updated_at):
+        raise HTTPException(409, "Another tab changed this note. Copy your draft and reload to compare.")
     if payload.title is not None:
         note.title = payload.title[:255]
     if payload.summary_mode is not None:

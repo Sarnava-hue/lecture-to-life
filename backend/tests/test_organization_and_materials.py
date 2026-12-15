@@ -137,6 +137,13 @@ def test_organization_crud_filters_and_user_isolation(
     assert patch_res.status_code == 200
     assert patch_res.json()["title"] == "Attention Updated"
     assert patch_res.json()["subjectId"] == second_subj["id"]
+    assert patch_res.json()["courseId"] is None
+    assert patch_res.json()["folderId"] is None
+    conflicting = client.patch(
+        f"/api/v1/lectures/{lecture_id}", headers=auth_headers,
+        json={"courseId": int(course_id)},
+    )
+    assert conflicting.status_code == 400
     assert patch_res.json()["subject"] == "Neural Networks"
     assert patch_res.json()["tags"] == ["finals"]
 

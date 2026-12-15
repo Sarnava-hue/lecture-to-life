@@ -3,9 +3,10 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from app.core.dependencies import get_current_user
+from app.core.rate_limit import enforce_study_budget
 from app.db.dependencies import get_db
 from app.models.document import Document
 from app.models.flashcard import Flashcard
@@ -49,7 +50,11 @@ def _to_flashcard_response(card: Flashcard, doc: Document) -> FlashcardResponse:
         isBookmarked=bool(getattr(card, "is_bookmarked", False)),
         isKnown=bool(getattr(card, "is_known", False)),
         mastery=mastery,
-        nextReviewLabel=card.next_review_label or "New card",
+        nextReviewLabel=("Due now" if card.next_review_at and is_flashcard_due(card, now)
+                         else card.next_review_label or "New card"),
+        intervals={rating: compute_sm2_schedule(
+            rating, card.ease_factor, card.interval_days, card.repetitions, now
+        ).next_review_label for rating in ("again", "hard", "good", "easy")},
         nextReviewAt=(
             format_uploaded_at(card.next_review_at) if card.next_review_at else None
         ),
@@ -89,6 +94,8 @@ def _get_owned_lecture_or_404(
 def list_flashcards(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=200),
     lecture_id: int | None = Query(default=None, ge=1),
     due_only: bool = Query(default=False),
     bookmarked_only: bool = Query(default=False),
@@ -99,7 +106,8 @@ def list_flashcards(
     stmt = (
         select(Flashcard, Document)
         .join(Document, Flashcard.document_id == Document.id)
-        .where(Flashcard.user_id == current_user.id)
+        .options(load_only(Document.id, Document.subject, Document.title, Document.filename))
+        .where(Flashcard.user_id == current_user.id, Document.is_archived.is_(False))
     )
     if lecture_id is not None:
         stmt = stmt.where(Flashcard.document_id == lecture_id)
@@ -110,7 +118,10 @@ def list_flashcards(
     if topic and topic.strip():
         stmt = stmt.where(Flashcard.topic.ilike(f"%{topic.strip()}%"))
 
-    stmt = stmt.order_by(Flashcard.created_at.desc(), Flashcard.id.desc())
+    if due_only:
+        stmt = stmt.where((Flashcard.next_review_at <= datetime.now(timezone.utc)) |
+                          (Flashcard.next_review_at.is_(None) & Flashcard.is_known.is_(False)))
+    stmt = stmt.order_by(Flashcard.created_at.desc(), Flashcard.id.desc()).offset(offset).limit(limit)
     rows = db.execute(stmt).all()
     responses = [_to_flashcard_response(card, doc) for card, doc in rows]
     if due_only:
@@ -158,7 +169,10 @@ def generate_flashcards_for_lecture(
 ):
     """Generate targeted flashcards from an owned lecture and persist them."""
     doc = _get_owned_lecture_or_404(payload.lecture_id, current_user.id, db)
-    gemini_client = getattr(request.app.state, "gemini_client", None)
+    if doc.status != "ready":
+        raise HTTPException(409, "Finish extraction before generating cards.")
+    enforce_study_budget(request, current_user.id)
+    gemini_client = False if current_user.local_only else getattr(request.app.state, "gemini_client", None)
     generated = generate_custom_flashcards(
         title=doc.title or doc.filename,
         subject=doc.subject or "General",
@@ -207,7 +221,7 @@ def update_flashcard(
         .where(
             Flashcard.id == flashcard_id,
             Flashcard.user_id == current_user.id,
-        )
+        ).with_for_update(of=Flashcard)
     ).first()
     if row is None:
         raise HTTPException(
@@ -230,9 +244,13 @@ def update_flashcard(
         card.is_bookmarked = payload.is_bookmarked
     if payload.is_known is not None:
         card.is_known = payload.is_known
-        if payload.is_known and card.mastery == "new":
+        if payload.is_known:
             card.mastery = "mastered"
             card.next_review_label = "Known"
+            card.next_review_at = None
+        elif not payload.is_known and card.next_review_label == "Known":
+            card.mastery = "learning" if card.repetitions else "new"
+            card.next_review_label = "Due now" if card.repetitions else "New card"
 
     db.commit()
     db.refresh(card)
@@ -253,7 +271,7 @@ def review_flashcard(
         .where(
             Flashcard.id == flashcard_id,
             Flashcard.user_id == current_user.id,
-        )
+        ).with_for_update(of=Flashcard)
     ).first()
     if row is None:
         raise HTTPException(
@@ -282,7 +300,7 @@ def review_flashcard(
             user_id=current_user.id,
             document_id=doc.id,
             activity_type="flashcard_review",
-            duration_seconds=30,
+            duration_seconds=0,
             cards_count=1,
         )
     )

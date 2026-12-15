@@ -151,6 +151,11 @@ class Document(Base):
         nullable=False,
     )
 
+    transcript_override: Mapped[str | None] = mapped_column(Text, deferred=True)
+    diagram_masks: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONVariant, default=list, server_default="[]", nullable=False, deferred=True
+    )
+
     segments: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONVariant,
         default=list,
@@ -232,3 +237,11 @@ class Document(Base):
         cascade="all, delete-orphan",
         order_by="StudyNote.updated_at.desc(), StudyNote.id.desc()",
     )
+
+class LectureRevision(Base):
+    """A read-only snapshot of a published version before replacement."""
+    __tablename__ = "lecture_revisions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    document_id: Mapped[int] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), index=True)
+    content: Mapped[dict] = mapped_column(JSONVariant)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

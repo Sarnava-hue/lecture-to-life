@@ -151,3 +151,13 @@ class QuizAttempt(Base):
     )
 
     quiz = relationship("Quiz", back_populates="attempts")
+
+class QuizRun(Base):
+    __tablename__ = "quiz_runs"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    quiz_id: Mapped[int] = mapped_column(ForeignKey("quizzes.id", ondelete="CASCADE"), index=True)
+    mode: Mapped[str] = mapped_column(String(20))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    draft: Mapped[dict] = mapped_column(JSONVariant, default=dict)
+    attempt_id: Mapped[int | None] = mapped_column(ForeignKey("quiz_attempts.id", ondelete="CASCADE"), unique=True)

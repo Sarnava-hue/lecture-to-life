@@ -12,6 +12,7 @@ _PLACEHOLDER_SECRETS = {
     "change_this_to_a_long_random_secret_key",
     "secret",
     "changeme",
+    "local_dev_secret_key_change_in_production_32chars",
 }
 
 
@@ -52,6 +53,12 @@ class Settings(BaseSettings):
 
     UPLOAD_DIR: str = "storage/lectures"
     MAX_UPLOAD_SIZE_MB: int = 100
+    MAX_LIBRARY_MB: int = 2048
+    MAX_EXPANDED_MB: int = 300
+    MAX_PDF_PAGES: int = 500
+    MAX_EXTRACTED_CHARS: int = 2000000
+    AI_REQUESTS_PER_MINUTE: int = 20
+    JOB_STALE_MINUTES: int = 45
 
     CELERY_ENABLED: bool = False
     CELERY_BROKER_URL: str = "redis://localhost:6379/0"
@@ -91,6 +98,12 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "SECRET_KEY must be a random string of at least 32 characters in production."
                 )
+            if not self.FRONTEND_URL.startswith("https://") or any(
+                not origin.startswith("https://") for origin in self.CORS_ORIGINS
+            ):
+                raise ValueError("Production requires explicit HTTPS frontend and CORS origins.")
+            if not self.SMTP_HOST.strip() or self.SMTP_FROM_EMAIL.endswith(".local"):
+                raise ValueError("Configure a recovery mail host and sender for production.")
         return self
 
     @property

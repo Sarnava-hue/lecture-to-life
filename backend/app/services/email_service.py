@@ -13,7 +13,7 @@ def dispatch_password_reset_email(
     raw_token: str,
     notifier: Callable[[str, str, str], None] | None = None,
 ) -> None:
-    """Send password reset instructions via SMTP or dev logger/test hook."""
+    """Send password reset instructions via SMTP or an injected notifier."""
     frontend_base = settings.FRONTEND_URL.rstrip("/")
     reset_url = f"{frontend_base}/reset-password?token={raw_token}"
 
@@ -32,22 +32,32 @@ def dispatch_password_reset_email(
             f"{reset_url}\n\n"
             "If you did not request this, you can safely ignore this email."
         )
-        with smtplib.SMTP(settings.SMTP_HOST.strip(), settings.SMTP_PORT, timeout=10) as smtp:
-            if settings.SMTP_USE_TLS:
-                smtp.starttls()
-            if settings.SMTP_USER.strip():
-                smtp.login(settings.SMTP_USER.strip(), settings.SMTP_PASSWORD)
-            smtp.send_message(msg)
+        _deliver(msg)
         return
 
-    if settings.ENVIRONMENT.lower() in {"development", "test"}:
-        logger.info(
-            "Password reset requested for %s (SMTP not configured). Dev reset link: %s",
-            recipient_email,
-            reset_url,
-        )
+    logger.warning("Recovery email skipped because SMTP is not configured.")
+
+
+def _deliver(msg: EmailMessage) -> None:
+    if not settings.SMTP_HOST.strip():
+        raise OSError("Mail service is not configured")
+    with smtplib.SMTP(settings.SMTP_HOST.strip(), settings.SMTP_PORT, timeout=10) as smtp:
+        if settings.SMTP_USE_TLS:
+            smtp.starttls()
+        if settings.SMTP_USER.strip():
+            smtp.login(settings.SMTP_USER.strip(), settings.SMTP_PASSWORD)
+        smtp.send_message(msg)
+
+
+def send_account_message(address: str, code: str | None = None) -> None:
+    message = EmailMessage()
+    message["From"] = settings.SMTP_FROM_EMAIL
+    message["To"] = address
+    if code:
+        message["Subject"] = "Confirm your Lecture to Life email"
+        message.set_content(f"Enter this code in Settings within 15 minutes.\n\n{code}\n\n"
+                            "If you did not request this, ignore this message.")
     else:
-        logger.warning(
-            "Password reset requested for %s, but SMTP_HOST is not configured.",
-            recipient_email,
-        )
+        message["Subject"] = "Your Lecture to Life sign-in address changed"
+        message.set_content("Your sign-in address was changed. If this was unexpected, contact your administrator.")
+    _deliver(message)

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import DiagramPractice from "./DiagramPractice";
 import { Download, Loader2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -12,8 +13,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { extractApiErrorMessage, isMockModeEnabled } from "@/lib/api-client";
+import { API_BASE_URL, apiClient, extractApiErrorMessage, isMockModeEnabled } from "@/lib/api-client";
 import {
+  fetchLectureById,
   downloadLectureFile,
   fetchLecturePreviewBlob,
 } from "@/lib/services/study-service";
@@ -25,13 +27,26 @@ export interface MaterialPreviewDialogProps {
 }
 
 export default function MaterialPreviewDialog({
-  lecture,
+  lecture: selected,
   onClose,
 }: MaterialPreviewDialogProps) {
   const mockMode = isMockModeEnabled();
+  const [error, setError] = useState("");
+  const [detail, setDetail] = useState<Lecture | null>(null);
+  const fileId = selected?.id;
+  const fileType = selected?.sourceType;
+  const needsDetail = selected?.segments.length === 0;
+  const lecture = detail && fileId === detail.id && selected?.latestJob?.id === detail.latestJob?.id
+    ? detail : selected;
+  useEffect(() => {
+    if (!fileId || mockMode || !needsDetail) return;
+    let active = true;
+    void fetchLectureById(fileId).then(data => { if (active) setDetail(data); })
+      .catch(err => { if (active) setError(extractApiErrorMessage(err).message); });
+    return () => { active = false; };
+  }, [fileId, needsDetail, mockMode, selected?.latestJob?.id]);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
 
   const isBinaryMedia =
     lecture?.sourceType === "pdf" ||
@@ -40,21 +55,27 @@ export default function MaterialPreviewDialog({
     lecture?.sourceType === "video";
 
   useEffect(() => {
-    if (!lecture || !isBinaryMedia || mockMode) {
+    if (!fileId || !isBinaryMedia || mockMode) {
       return;
     }
 
     let cancelled = false;
     let createdUrl: string | null = null;
+    const controller = new AbortController();
+    const streaming = fileType === "audio" || fileType === "video";
 
     Promise.resolve()
-      .then(() => {
+      .then(async () => {
         if (!cancelled) {
           setLoading(true);
           setError("");
           setBlobUrl(null);
         }
-        return fetchLecturePreviewBlob(lecture.id);
+        if (streaming) {
+          const res = await apiClient.post<{path:string}>(`/api/v1/lectures/${fileId}/media-session`, {}, {signal:controller.signal});
+          return {blobUrl: API_BASE_URL + res.data.path};
+        }
+        return fetchLecturePreviewBlob(fileId, controller.signal);
       })
       .then(({ blobUrl: url }) => {
         createdUrl = url;
@@ -77,11 +98,12 @@ export default function MaterialPreviewDialog({
 
     return () => {
       cancelled = true;
-      if (createdUrl) {
+      controller.abort();
+      if (createdUrl && !streaming) {
         URL.revokeObjectURL(createdUrl);
       }
     };
-  }, [isBinaryMedia, lecture, mockMode]);
+  }, [isBinaryMedia, fileId, fileType, mockMode]);
 
   return (
     <Dialog
@@ -139,15 +161,11 @@ export default function MaterialPreviewDialog({
                   )}
                 </div>
               ) : blobUrl && lecture.sourceType === "image" ? (
-                /* eslint-disable-next-line @next/next/no-img-element */
-                <img
-                  src={blobUrl}
-                  alt={lecture.title}
-                  className="mx-auto max-h-[58vh] rounded-lg object-contain"
-                />
+                <DiagramPractice key={lecture.id} lecture={lecture} src={blobUrl}
+                  onSaved={(diagramMasks) => setDetail({ ...lecture, diagramMasks })} />
               ) : blobUrl && lecture.sourceType === "audio" ? (
                 <div className="space-y-4 py-6">
-                  <audio controls src={blobUrl} className="w-full" />
+                  <audio preload="metadata" crossOrigin="use-credentials" controls src={blobUrl} className="w-full" />
                   {lecture.segments.length > 0 && (
                     <div className="space-y-2">
                       {lecture.segments.slice(0, 5).map((seg) => (
@@ -167,7 +185,7 @@ export default function MaterialPreviewDialog({
                   )}
                 </div>
               ) : blobUrl && lecture.sourceType === "video" ? (
-                <video
+                <video preload="metadata" crossOrigin="use-credentials"
                   controls
                   src={blobUrl}
                   className="mx-auto max-h-[55vh] w-full rounded-lg bg-black"

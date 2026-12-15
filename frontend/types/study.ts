@@ -17,6 +17,7 @@ export type ExplanationLevel =
 export type TutorMode = "lecture" | "general";
 
 export type TutorResponseStyle =
+  | "hint"
   | "explanation"
   | "step_by_step"
   | "example"
@@ -125,6 +126,7 @@ export interface StudyNote {
 }
 
 export interface ProcessingJob {
+  canRecover?: boolean;
   id: string;
   lectureId: string;
   jobType: string;
@@ -175,7 +177,18 @@ export interface ConceptEdgeData {
   label?: string;
 }
 
+export interface DiagramMask {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  prompt: string;
+  answer: string;
+}
+
 export interface Lecture {
+  hasTranscriptOverride?: boolean;
+  diagramMasks?: DiagramMask[];
   id: string;
   title: string;
   subject: string;
@@ -232,6 +245,7 @@ export interface Flashcard {
   isKnown?: boolean;
   mastery: FlashcardMastery;
   nextReviewLabel: string;
+  intervals?: Record<string, string>;
   nextReviewAt?: string | null;
   isDue?: boolean;
   intervalDays?: number;
@@ -301,6 +315,8 @@ export interface WeakArea {
 }
 
 export interface TutorCitation {
+  quote?: string;
+  segmentId?: string;
   lectureId: string;
   lectureTitle: string;
   reference: string;
@@ -328,6 +344,7 @@ export interface QuizScorePoint {
 }
 
 export interface SubjectMasteryPoint {
+  observations?: number;
   subject: string;
   mastery: number;
   lectures: number;

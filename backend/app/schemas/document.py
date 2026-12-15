@@ -1,8 +1,9 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.core.config import settings
 from app.schemas.auth import StrId
 
 LectureStatus = Literal["pending", "ready", "processing", "failed"]
@@ -50,6 +51,7 @@ class ConceptEdgeSchema(BaseModel):
 
 
 class ProcessingJobResponse(BaseModel):
+    can_recover: bool = Field(default=False, alias="canRecover")
     """Serializable background processing job snapshot."""
 
     id: StrId
@@ -73,6 +75,20 @@ class ProcessingJobResponse(BaseModel):
         from_attributes=True,
         populate_by_name=True,
     )
+
+
+class DiagramMask(BaseModel):
+    left: int = Field(ge=0, le=99)
+    top: int = Field(ge=0, le=99)
+    width: int = Field(ge=1, le=100)
+    height: int = Field(ge=1, le=100)
+    prompt: str = Field(min_length=1, max_length=180)
+    answer: str = Field(min_length=1, max_length=300)
+
+
+class DiagramEdit(BaseModel):
+    previous: list[DiagramMask] = Field(max_length=50)
+    masks: list[DiagramMask] = Field(max_length=50)
 
 
 class LectureResponse(BaseModel):
@@ -105,6 +121,8 @@ class LectureResponse(BaseModel):
         default_factory=dict, alias="summaryVariants"
     )
     key_takeaways: list[str] = Field(alias="keyTakeaways")
+    has_transcript_override: bool = Field(default=False, alias="hasTranscriptOverride")
+    diagram_masks: list[DiagramMask] = Field(default_factory=list, alias="diagramMasks")
     segments: list[LectureSegmentSchema]
     concept_nodes: list[ConceptNodeSchema] = Field(alias="conceptNodes")
     concept_edges: list[ConceptEdgeSchema] = Field(alias="conceptEdges")
@@ -149,6 +167,7 @@ class UploadLectureResponse(BaseModel):
 
 
 class LectureStatusResponse(BaseModel):
+    can_recover: bool = False
     """Response returned by GET /api/v1/lectures/{id}/status."""
 
     lecture_id: StrId
@@ -179,6 +198,8 @@ def normalize_lecture_status(raw_status: str | None) -> LectureStatus:
 def processing_job_to_response(job: Any) -> ProcessingJobResponse:
     """Convert a ProcessingJob ORM object into ProcessingJobResponse."""
     return ProcessingJobResponse(
+        canRecover=job.status in {"processing", "pending"} and job.updated_at.replace(tzinfo=timezone.utc)
+        <= datetime.now(timezone.utc) - timedelta(minutes=settings.JOB_STALE_MINUTES),
         id=str(job.id),
         lectureId=str(job.document_id),
         jobType=job.job_type or "extraction",
@@ -205,6 +226,7 @@ def document_to_lecture_response(
     flashcard_count: int = 0,
     quiz_count: int = 0,
     latest_job: Any = None,
+    compact: bool = False,
 ) -> LectureResponse:
     """Map a Document ORM model into the frontend Lecture contract."""
     title = document.title or document.filename
@@ -242,17 +264,19 @@ def document_to_lecture_response(
         latestJob=job_schema,
         sourceType=normalized_source,
         uploadedAt=format_uploaded_at(document.created_at),
-        summary=document.summary or "",
-        summaryVariants=dict(getattr(document, "summary_variants", None) or {}),
-        keyTakeaways=list(document.key_takeaways or []),
-        segments=[
+        summary=(document.summary or "")[:240] if compact else document.summary or "",
+        summaryVariants={} if compact else dict(getattr(document, "summary_variants", None) or {}),
+        keyTakeaways=[] if compact else list(document.key_takeaways or []),
+        hasTranscriptOverride=False if compact else bool(document.transcript_override),
+        diagramMasks=[] if compact else document.diagram_masks or [],
+        segments=[] if compact else [
             LectureSegmentSchema(**seg) for seg in (document.segments or [])
         ],
-        conceptNodes=[
+        conceptNodes=[] if compact else [
             ConceptNodeSchema(**node)
             for node in (document.concept_nodes or [])
         ],
-        conceptEdges=[
+        conceptEdges=[] if compact else [
             ConceptEdgeSchema(**edge)
             for edge in (document.concept_edges or [])
         ],

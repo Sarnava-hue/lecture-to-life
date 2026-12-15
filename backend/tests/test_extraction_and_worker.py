@@ -132,6 +132,12 @@ def test_celery_raise_on_retryable_updates_retrying_stage(
         lambda **_k: (_ for _ in ()).throw(RuntimeError("Worker transient error")),
     )
 
+    # Simulate a newly queued delivery. Completed jobs are now idempotent.
+    with db_session_factory() as db:
+        job = db.get(ProcessingJob, job_id)
+        job.status = "pending"
+        job.attempts = 0
+        db.commit()
     with pytest.raises(lecture_processor.RetryableProcessingError):
         lecture_processor.process_lecture_background(
             lecture_id=lecture_id,

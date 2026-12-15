@@ -16,6 +16,7 @@ import {
   Sun,
   Trash2,
 } from "lucide-react";
+import AccountEmail from "./AccountEmail";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -38,6 +39,7 @@ import {
 } from "@/lib/api-client";
 import {
   changePassword,
+  downloadStudyArchive,
   checkBackendHealth,
   fetchCurrentUser,
   fetchUserSessions,
@@ -107,6 +109,10 @@ export default function SettingsPanel() {
   >("Intermediate");
 
   const [savingProfile, setSavingProfile] = useState(false);
+  const [localOnly, setLocalOnly] = useState(false);
+  const [timezoneName, setTimezoneName] = useState("UTC");
+  const [exportError, setExportError] = useState("");
+  const [exporting, setExporting] = useState(false);
   const [profileError, setProfileError] = useState("");
   const [savedBanner, setSavedBanner] = useState(false);
 
@@ -141,6 +147,8 @@ export default function SettingsPanel() {
         }
         if (userRes.status === "fulfilled") {
           const user = userRes.value;
+          setLocalOnly(user.localOnly ?? false);
+          setTimezoneName(user.timezoneName ?? "UTC");
           setName(user.name);
           setEmail(user.email);
           setFieldOfStudy(user.fieldOfStudy ?? "");
@@ -230,12 +238,12 @@ export default function SettingsPanel() {
     try {
       const updated = await updateUserProfile({
         name: name.trim(),
-        email: email.trim(),
         fieldOfStudy: fieldOfStudy.trim(),
         bio: bio.trim(),
         dailyCardsGoal: cardsGoalNum,
         dailyStudyMinutesGoal: minutesGoalNum,
         preferredQuizDifficulty: quizDifficulty,
+        localOnly, timezoneName,
         preferredExplanationLevel: explanationLevel,
       });
       setName(updated.name);
@@ -389,14 +397,13 @@ export default function SettingsPanel() {
 
                     <div className="space-y-1.5">
                       <label htmlFor="settings-email" className="text-xs font-medium">
-                        Email
+                        Email{!mockMode && " (change in Security & Sessions)"}
                       </label>
                       <Input
                         id="settings-email"
                         type="email"
                         value={email}
-                        onChange={(event) => setEmail(event.target.value)}
-                        required
+                        readOnly
                       />
                     </div>
                   </div>
@@ -509,6 +516,14 @@ export default function SettingsPanel() {
                     </div>
                   </div>
 
+                  <label className="flex gap-3 text-sm">
+                    <input type="checkbox" checked={localOnly} onChange={e => setLocalOnly(e.target.checked)} />
+                    <span>Use local processing only. After saving, new study requests use server-side extraction instead of Gemini. This may limit transcription and tutor responses. Work already running can finish.</span>
+                  </label>
+                  <label className="block text-sm font-medium">Study time zone
+                    <Input value={timezoneName} onChange={e => setTimezoneName(e.target.value)} placeholder="Asia/Kolkata" />
+                  </label>
+                  <Button type="button" variant="outline" onClick={() => setTimezoneName(Intl.DateTimeFormat().resolvedOptions().timeZone)}>Use device time zone</Button>
                   {profileError && (
                     <p
                       role="alert"
@@ -539,6 +554,36 @@ export default function SettingsPanel() {
         </TabsContent>
 
         <TabsContent value="security" className="space-y-5">
+          {!mockMode && (
+            <Card>
+              <CardHeader>
+                <CardTitle>Download your study data</CardTitle>
+                <CardDescription>
+                  This private ZIP includes your profile, extracted text, notes, cards, quiz history, planner
+                  and tutor conversations as JSON and JSON Lines. Download original files separately in Materials.
+                  Archived lectures stay available until you permanently delete them.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <Button variant="outline" disabled={exporting} onClick={async () => {
+                  setExportError("");
+                  setExporting(true);
+                  try {
+                    await downloadStudyArchive();
+                  } catch {
+                    setExportError("Could not export your data. Check your connection and try again.");
+                  } finally {
+                    setExporting(false);
+                  }
+                }}>{exporting ? "Preparing download…" : "Download private ZIP"}</Button>
+                {exportError && <p role="alert" className="mt-2 text-sm text-destructive">{exportError}</p>}
+              </CardContent>
+            </Card>
+          )}
+          {!mockMode && <AccountEmail current={email} onVerified={address => {
+            setEmail(address);
+            setSessions(previous => previous.filter(session => session.isCurrent));
+          }} />}
           <Card className="rounded-2xl py-6 shadow-sm">
             <CardHeader className="px-6">
               <CardTitle className="flex items-center gap-2 text-lg font-semibold">
