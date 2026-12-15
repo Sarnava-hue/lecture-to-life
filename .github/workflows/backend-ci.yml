@@ -6,10 +6,18 @@ on:
       - main
     paths:
       - "backend/**"
+      - "examples/**"
+      - "scripts/**"
+      - "docs/openapi.json"
+      - "docker-compose.yml"
       - ".github/workflows/backend-ci.yml"
   pull_request:
     paths:
       - "backend/**"
+      - "examples/**"
+      - "scripts/**"
+      - "docs/openapi.json"
+      - "docker-compose.yml"
       - ".github/workflows/backend-ci.yml"
 
 jobs:
@@ -52,7 +60,7 @@ jobs:
           pip install -r requirements.txt
 
       - name: Lint with Ruff
-        run: ruff check app tests alembic/env.py ../scripts/export_openapi.py
+        run: ruff check app tests alembic/env.py ../scripts/export_openapi.py ../scripts/verify_legacy.py ../scripts/recovery.py
 
       - name: Verify PostgreSQL Alembic migrations
         env:
@@ -62,6 +70,8 @@ jobs:
         run: |
           python -m alembic upgrade head
           python -m alembic check
+          PGPASSWORD=ci_postgres_password createdb -h localhost -U postgres ltl_legacy_ci
+          DATABASE_URL=${DATABASE_URL%/*}/ltl_legacy_ci python ../scripts/verify_legacy.py
 
       - name: Run pytest suite
         run: pytest -v

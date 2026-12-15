@@ -1,3 +1,4 @@
+import hashlib
 import time
 from collections import defaultdict, deque
 from threading import Lock
@@ -69,25 +70,32 @@ def enforce_auth_scope(request: Request, scope: str) -> None:
         "auth_rate_limit_window_seconds",
         settings.AUTH_RATE_LIMIT_WINDOW_SECONDS,
     )
-    key = f"auth:{request.url.path}:{scope}"
-    rate_limiter.check(key, max_requests=max_requests, window_seconds=window_seconds)
+    path = getattr(request.scope.get("route"), "path", request.url.path)
+    _check_budget(f"auth:{path}:{scope}", max_requests, window_seconds)
 
 
 def enforce_study_budget(request: Request, user_id: int) -> None:
     if not getattr(request.app.state, "rate_limit_enabled", settings.RATE_LIMIT_ENABLED):
         return
+    _check_budget(f"study:{user_id}", settings.AI_REQUESTS_PER_MINUTE, 60)
+
+
+def _check_budget(scope: str, limit: int, window: int) -> None:
     if settings.CELERY_ENABLED:
         from redis import Redis
         from redis.exceptions import RedisError
 
         try:
             with Redis.from_url(settings.CELERY_BROKER_URL, socket_connect_timeout=0.5, socket_timeout=1) as store:
-                key = f"ltl:study:{user_id}:{int(time.time()) // 60}"
+                digest = hashlib.sha256(scope.encode()).hexdigest()
+                key = f"ltl:quota:{digest}:{int(time.time()) // window}"
                 with store.pipeline() as pipe:
-                    hits, _ = pipe.incr(key).expire(key, 120).execute()
-            if hits > settings.AI_REQUESTS_PER_MINUTE:
-                raise HTTPException(429, "Study request limit reached. Try again shortly.", headers={"Retry-After": "60"})
+                    hits, _ = pipe.incr(key).expire(key, window * 2).execute()
+            if hits > limit:
+                raise HTTPException(429, "Request limit reached. Try again shortly.", headers={"Retry-After": str(window)})
             return
-        except RedisError:
-            pass
-    rate_limiter.check(f"study:{user_id}", settings.AI_REQUESTS_PER_MINUTE, 60)
+        except RedisError as exc:
+            if settings.ENVIRONMENT == "production":
+                raise HTTPException(503, "Request limits temporarily unavailable. Retry shortly.",
+                                    headers={"Retry-After": "10"}) from exc
+    rate_limiter.check(scope, limit, window)

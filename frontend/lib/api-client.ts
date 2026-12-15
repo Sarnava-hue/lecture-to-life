@@ -45,14 +45,26 @@ export function setAuthTokens(token: string, sessionId?: string | null) {
   try {
     localStorage.removeItem(TOKEN_STORAGE_KEY);
     localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
+    if (localStorage.getItem(SESSION_MARKER) !== (sessionId || "yes")) clearWorkspaceData();
     localStorage.setItem(SESSION_MARKER, sessionId || "yes");
   } catch { /* Memory-only session */ }
+}
+
+export function workspaceKey(name: string) {
+  return "ltl-work:" + localStorage.getItem(SESSION_MARKER) + ":" + name;
+}
+
+function clearWorkspaceData() {
+  for (const storage of [localStorage, sessionStorage]) {
+    for (const key of Object.keys(storage)) if (key.startsWith("ltl-work:")) storage.removeItem(key);
+  }
 }
 
 export function clearAccessToken() {
   access = null;
   try {
     localStorage.removeItem(SESSION_MARKER);
+    clearWorkspaceData();
     localStorage.removeItem(TOKEN_STORAGE_KEY);
     localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
   } catch { /* Memory-only session */ }
@@ -102,6 +114,11 @@ export function extractApiErrorMessage(error: unknown): ApiError {
     const headers = axiosErr.response?.headers as
       | Record<string, string | undefined>
       | undefined;
+    const requestId = headers?.["x-request-id"];
+    if (status >= 500 && requestId) {
+      const reason = typeof data?.detail === "string" ? data.detail : "Service unavailable. Try again shortly.";
+      return new ApiError(`${reason} Support ID ${requestId}`, status);
+    }
     const duplicateLectureId = headers?.["x-duplicate-lecture-id"];
     const duplicateLectureTitle = headers?.["x-duplicate-lecture-title"];
 

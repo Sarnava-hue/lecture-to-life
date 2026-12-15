@@ -105,6 +105,7 @@ class StudyNoteAnnotationSchema(BaseModel):
 
 
 class StudyNoteResponse(BaseModel):
+    outdated: bool = False
     id: StrId
     lecture_id: StrId = Field(alias="lectureId")
     lecture_title: str = Field(alias="lectureTitle")

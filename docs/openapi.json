@@ -669,6 +669,364 @@
         ]
       }
     },
+    "/api/v1/recall/{lecture_id}": {
+      "post": {
+        "tags": [
+          "Delayed recall"
+        ],
+        "summary": "Record",
+        "operationId": "record_api_v1_recall__lecture_id__post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "lecture_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Lecture Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Answer"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/recall": {
+      "get": {
+        "tags": [
+          "Delayed recall"
+        ],
+        "summary": "Report",
+        "operationId": "report_api_v1_recall_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/shares/preview": {
+      "post": {
+        "tags": [
+          "Sharing"
+        ],
+        "summary": "Preview",
+        "operationId": "preview_api_v1_shares_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Selection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/shares": {
+      "get": {
+        "tags": [
+          "Sharing"
+        ],
+        "summary": "Active Shares",
+        "operationId": "active_shares_api_v1_shares_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Sharing"
+        ],
+        "summary": "Publish",
+        "operationId": "publish_api_v1_shares_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Publication"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/shares/{share_id}": {
+      "delete": {
+        "tags": [
+          "Sharing"
+        ],
+        "summary": "Revoke",
+        "operationId": "revoke_api_v1_shares__share_id__delete",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "share_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Share Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/shares/view": {
+      "post": {
+        "tags": [
+          "Sharing"
+        ],
+        "summary": "View",
+        "operationId": "view_api_v1_shares_view_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Access"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/course-exams/coverage": {
+      "post": {
+        "tags": [
+          "Course exams"
+        ],
+        "summary": "Coverage",
+        "operationId": "coverage_api_v1_course_exams_coverage_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Syllabus"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/course-exams": {
+      "post": {
+        "tags": [
+          "Course exams"
+        ],
+        "summary": "Create",
+        "operationId": "create_api_v1_course_exams_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Syllabus"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuizResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/dashboard": {
       "get": {
         "tags": [
@@ -2593,6 +2951,132 @@
         }
       }
     },
+    "/api/v1/notes/trash/list": {
+      "get": {
+        "tags": [
+          "Study Notes"
+        ],
+        "summary": "Trash",
+        "operationId": "trash_api_v1_notes_trash_list_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/notes/{note_id}/restore": {
+      "post": {
+        "tags": [
+          "Study Notes"
+        ],
+        "summary": "Restore Note",
+        "operationId": "restore_note_api_v1_notes__note_id__restore_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "note_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Note Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyNoteResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notes/{note_id}/markdown": {
+      "get": {
+        "tags": [
+          "Study Notes"
+        ],
+        "summary": "Preview Markdown",
+        "operationId": "preview_markdown_api_v1_notes__note_id__markdown_get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "note_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Note Id"
+            }
+          },
+          {
+            "name": "include_personal",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Personal"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/notes/{note_id}/export": {
       "get": {
         "tags": [
@@ -2614,6 +3098,16 @@
             "schema": {
               "type": "integer",
               "title": "Note Id"
+            }
+          },
+          {
+            "name": "include_personal",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Include Personal"
             }
           },
           {
@@ -3160,6 +3654,23 @@
               "default": 30,
               "title": "Limit"
             }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
           }
         ],
         "responses": {
@@ -3475,6 +3986,174 @@
         }
       }
     },
+    "/api/v1/quizzes/attempts/{attempt_id}": {
+      "get": {
+        "tags": [
+          "Quizzes"
+        ],
+        "summary": "Attempt Detail",
+        "operationId": "attempt_detail_api_v1_quizzes_attempts__attempt_id__get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "attempt_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Attempt Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmitQuizResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/quizzes/attempts/{attempt_id}/reflect": {
+      "post": {
+        "tags": [
+          "Quizzes"
+        ],
+        "summary": "Assess Response",
+        "operationId": "assess_response_api_v1_quizzes_attempts__attempt_id__reflect_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "attempt_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Attempt Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Reflection"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmitQuizResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/quizzes/{quiz_id}/questions/{question_id}": {
+      "patch": {
+        "tags": [
+          "Quizzes"
+        ],
+        "summary": "Correct Item",
+        "operationId": "correct_item_api_v1_quizzes__quiz_id__questions__question_id__patch",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "quiz_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Quiz Id"
+            }
+          },
+          {
+            "name": "question_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Question Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Correction"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tutor/ask": {
       "post": {
         "tags": [
@@ -3654,6 +4333,146 @@
               ],
               "title": "Lecture Id"
             }
+          },
+          {
+            "name": "archived",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Archived"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tutor/threads/{thread}": {
+      "patch": {
+        "tags": [
+          "AI Tutor"
+        ],
+        "summary": "Edit Thread",
+        "operationId": "edit_thread_api_v1_tutor_threads__thread__patch",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "thread",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Thread"
+            }
+          },
+          {
+            "name": "lecture_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lecture Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ThreadEdit"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "AI Tutor"
+        ],
+        "summary": "Delete Thread",
+        "operationId": "delete_thread_api_v1_tutor_threads__thread__delete",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "thread",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Thread"
+            }
+          },
+          {
+            "name": "lecture_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lecture Id"
+            }
           }
         ],
         "responses": {
@@ -3782,25 +4601,60 @@
         }
       }
     },
-    "/api/v1/planner/auto-schedule": {
-      "post": {
+    "/api/v1/planner/availability": {
+      "get": {
         "tags": [
           "Study Planner"
         ],
-        "summary": "Auto Schedule Study Plan",
-        "description": "Auto-generate study tasks for weak areas, due flashcards, and pending revisions.",
-        "operationId": "auto_schedule_study_plan_api_v1_planner_auto_schedule_post",
+        "summary": "Availability",
+        "operationId": "availability_api_v1_planner_availability_get",
         "responses": {
-          "201": {
+          "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Study Planner"
+        ],
+        "summary": "Set Availability",
+        "operationId": "set_availability_api_v1_planner_availability_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Availability"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
                 "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/StudyPlanTaskResponse"
-                  },
-                  "type": "array",
-                  "title": "Response Auto Schedule Study Plan Api V1 Planner Auto Schedule Post"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -3811,6 +4665,59 @@
             "OAuth2PasswordBearer": []
           }
         ]
+      }
+    },
+    "/api/v1/planner/auto-schedule": {
+      "post": {
+        "tags": [
+          "Study Planner"
+        ],
+        "summary": "Auto Schedule Study Plan",
+        "description": "Auto-generate study tasks for weak areas, due flashcards, and pending revisions.",
+        "operationId": "auto_schedule_study_plan_api_v1_planner_auto_schedule_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "preview",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Preview"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StudyPlanTaskResponse"
+                  },
+                  "title": "Response Auto Schedule Study Plan Api V1 Planner Auto Schedule Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/planner/tasks/{task_id}": {
@@ -4018,6 +4925,94 @@
   },
   "components": {
     "schemas": {
+      "Access": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 32,
+            "title": "Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "Access"
+      },
+      "Answer": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "diagram",
+              "text"
+            ],
+            "title": "Kind"
+          },
+          "index": {
+            "type": "integer",
+            "exclusiveMaximum": 50.0,
+            "minimum": 0.0,
+            "title": "Index"
+          },
+          "prompt": {
+            "type": "string",
+            "maxLength": 180,
+            "title": "Prompt"
+          },
+          "answer": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Answer"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "index",
+          "prompt",
+          "answer"
+        ],
+        "title": "Answer"
+      },
+      "Availability": {
+        "properties": {
+          "minutes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer",
+                  "maximum": 480.0,
+                  "minimum": 0.0
+                },
+                "type": "array",
+                "maxItems": 7,
+                "minItems": 7
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minutes"
+          },
+          "examDate": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Examdate"
+          }
+        },
+        "type": "object",
+        "title": "Availability"
+      },
       "Body_login_for_access_token_api_v1_auth_token_post": {
         "properties": {
           "grant_type": {
@@ -4141,6 +5136,19 @@
             "type": "boolean",
             "title": "Allow Duplicate",
             "default": false
+          },
+          "upload_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 8
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upload Key"
           }
         },
         "type": "object",
@@ -4305,6 +5313,33 @@
           "href"
         ],
         "title": "ContinueLearningSchema"
+      },
+      "Correction": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Reason"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "Correction"
       },
       "CourseCreate": {
         "properties": {
@@ -4478,6 +5513,12 @@
       },
       "CreateFlashcardRequest": {
         "properties": {
+          "deck": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Deck",
+            "default": "General"
+          },
           "lectureId": {
             "type": "string",
             "title": "Lectureid"
@@ -4913,6 +5954,23 @@
       },
       "FlashcardResponse": {
         "properties": {
+          "deck": {
+            "type": "string",
+            "title": "Deck"
+          },
+          "suspended": {
+            "type": "boolean",
+            "title": "Suspended"
+          },
+          "updatedAt": {
+            "type": "string",
+            "title": "Updatedat"
+          },
+          "outdated": {
+            "type": "boolean",
+            "title": "Outdated",
+            "default": false
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -5027,6 +6085,9 @@
         },
         "type": "object",
         "required": [
+          "deck",
+          "suspended",
+          "updatedAt",
           "id",
           "lectureId",
           "lectureTitle",
@@ -5177,6 +6238,12 @@
       },
       "GenerateFlashcardsRequest": {
         "properties": {
+          "deck": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Deck",
+            "default": "General"
+          },
           "lectureId": {
             "type": "string",
             "title": "Lectureid"
@@ -5534,6 +6601,11 @@
             },
             "type": "array",
             "title": "Keytakeaways"
+          },
+          "sourceRevision": {
+            "type": "integer",
+            "title": "Sourcerevision",
+            "default": 0
           },
           "hasTranscriptOverride": {
             "type": "boolean",
@@ -6054,8 +7126,57 @@
         ],
         "title": "ProgressAnalyticsResponse"
       },
+      "Publication": {
+        "properties": {
+          "lectureId": {
+            "type": "integer",
+            "title": "Lectureid"
+          },
+          "sections": {
+            "items": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "type": "array",
+            "maxItems": 12,
+            "title": "Sections"
+          },
+          "summary": {
+            "type": "boolean",
+            "title": "Summary",
+            "default": false
+          },
+          "days": {
+            "type": "integer",
+            "enum": [
+              1,
+              7,
+              30
+            ],
+            "title": "Days",
+            "default": 7
+          },
+          "previewHash": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Previewhash"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lectureId",
+          "previewHash"
+        ],
+        "title": "Publication"
+      },
       "QuizAttemptHistoryItem": {
         "properties": {
+          "counted": {
+            "type": "boolean",
+            "title": "Counted",
+            "default": true
+          },
           "missed": {
             "items": {
               "$ref": "#/components/schemas/QuizQuestionResultSchema"
@@ -6203,6 +7324,33 @@
       },
       "QuizQuestionResponse": {
         "properties": {
+          "sourceDocumentId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sourcedocumentid"
+          },
+          "sourceRevision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sourcerevision"
+          },
+          "disputed": {
+            "type": "boolean",
+            "title": "Disputed",
+            "default": false
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -6275,6 +7423,33 @@
       },
       "QuizQuestionResultSchema": {
         "properties": {
+          "prompt": {
+            "type": "string",
+            "title": "Prompt",
+            "default": ""
+          },
+          "choices": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Choices"
+          },
+          "needsReview": {
+            "type": "boolean",
+            "title": "Needsreview",
+            "default": false
+          },
+          "selfAssessed": {
+            "type": "boolean",
+            "title": "Selfassessed",
+            "default": false
+          },
+          "disputed": {
+            "type": "boolean",
+            "title": "Disputed",
+            "default": false
+          },
           "questionId": {
             "type": "string",
             "title": "Questionid"
@@ -6549,6 +7724,24 @@
         ],
         "title": "RecommendedActivitySchema"
       },
+      "Reflection": {
+        "properties": {
+          "questionId": {
+            "type": "string",
+            "title": "Questionid"
+          },
+          "met": {
+            "type": "boolean",
+            "title": "Met"
+          }
+        },
+        "type": "object",
+        "required": [
+          "questionId",
+          "met"
+        ],
+        "title": "Reflection"
+      },
       "RefreshTokenRequest": {
         "properties": {
           "refresh_token": {
@@ -6630,6 +7823,42 @@
       },
       "ReviewFlashcardRequest": {
         "properties": {
+          "taskId": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taskid"
+          },
+          "eventId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 8
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eventid"
+          },
+          "expectedUpdate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectedupdate"
+          },
           "flashcardId": {
             "anyOf": [
               {
@@ -6684,6 +7913,43 @@
           "rating"
         ],
         "title": "ReviewFlashcardRequest"
+      },
+      "Selection": {
+        "properties": {
+          "lectureId": {
+            "type": "integer",
+            "title": "Lectureid"
+          },
+          "sections": {
+            "items": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "type": "array",
+            "maxItems": 12,
+            "title": "Sections"
+          },
+          "summary": {
+            "type": "boolean",
+            "title": "Summary",
+            "default": false
+          },
+          "days": {
+            "type": "integer",
+            "enum": [
+              1,
+              7,
+              30
+            ],
+            "title": "Days",
+            "default": 7
+          }
+        },
+        "type": "object",
+        "required": [
+          "lectureId"
+        ],
+        "title": "Selection"
       },
       "StudyInterval": {
         "properties": {
@@ -6906,6 +8172,11 @@
       },
       "StudyNoteResponse": {
         "properties": {
+          "outdated": {
+            "type": "boolean",
+            "title": "Outdated",
+            "default": false
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -7330,6 +8601,18 @@
       },
       "SubmitQuizRequest": {
         "properties": {
+          "taskId": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taskid"
+          },
           "runId": {
             "anyOf": [
               {
@@ -7387,6 +8670,11 @@
       },
       "SubmitQuizResponse": {
         "properties": {
+          "counted": {
+            "type": "boolean",
+            "title": "Counted",
+            "default": true
+          },
           "attemptId": {
             "anyOf": [
               {
@@ -7502,6 +8790,56 @@
         ],
         "title": "SummarySectionSchema"
       },
+      "Syllabus": {
+        "properties": {
+          "lectureIds": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Lectureids"
+          },
+          "objectives": {
+            "items": {
+              "type": "string",
+              "maxLength": 100,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 30,
+            "minItems": 1,
+            "title": "Objectives"
+          },
+          "minutes": {
+            "type": "integer",
+            "maximum": 180.0,
+            "minimum": 1.0,
+            "title": "Minutes",
+            "default": 20
+          },
+          "count": {
+            "type": "integer",
+            "maximum": 40.0,
+            "minimum": 1.0,
+            "title": "Count",
+            "default": 10
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 150,
+            "title": "Title",
+            "default": "Course mock exam"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lectureIds",
+          "objectives"
+        ],
+        "title": "Syllabus"
+      },
       "TagCreate": {
         "properties": {
           "name": {
@@ -7550,6 +8888,36 @@
           "color"
         ],
         "title": "TagResponse"
+      },
+      "ThreadEdit": {
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "archived": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived"
+          }
+        },
+        "type": "object",
+        "title": "ThreadEdit"
       },
       "TokenResponse": {
         "properties": {
@@ -7839,6 +9207,29 @@
       },
       "UpdateFlashcardRequest": {
         "properties": {
+          "deck": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deck"
+          },
+          "suspended": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suspended"
+          },
           "front": {
             "anyOf": [
               {

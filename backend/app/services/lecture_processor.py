@@ -214,6 +214,8 @@ def _run_single_attempt(
                         "concept_nodes", "concept_edges", "duration"
                     )
                 }))
+            if document.extracted_text != extracted_text or not document.source_revision:
+                document.source_revision += 1
             document.extracted_text = extracted_text
             document.segments = segments
             document.duration = duration
@@ -232,6 +234,7 @@ def _run_single_attempt(
                         reference=chunk_data["reference"],
                         text=chunk_data["text"],
                         embedding=vector,
+                        embedding_model=settings.GEMINI_EMBEDDING_MODEL if vector else None,
                     )
                 )
 
@@ -256,6 +259,7 @@ def _run_single_attempt(
                         Flashcard(
                             user_id=document.user_id,
                             document_id=document.id,
+                            source_revision=document.source_revision,
                             front=card.front,
                             back=card.back,
                             hint=card.hint,
@@ -284,6 +288,8 @@ def _run_single_attempt(
                     db.add(
                         QuizQuestion(
                             quiz_id=quiz.id,
+                            source_revision=document.source_revision,
+                            source_document_id=document.id,
                             question_index=q_index,
                             question=q["question"],
                             options=list(q["options"]),
@@ -330,6 +336,7 @@ def _run_single_attempt(
                 .where(
                     StudyNote.document_id == document.id,
                     StudyNote.user_id == document.user_id,
+                    StudyNote.trashed_at.is_(None),
                 )
                 .order_by(StudyNote.id.asc())
             )
@@ -338,6 +345,7 @@ def _run_single_attempt(
                     StudyNote(
                         user_id=document.user_id,
                         document_id=document.id,
+                        source_revision=document.source_revision,
                         title=note_payload["title"][:255],
                         summary_mode=note_payload["summary_mode"],
                         explanation_level=note_payload["explanation_level"],
@@ -376,6 +384,10 @@ def _run_single_attempt(
                 "generation": bundle.method if targets else "Text extraction only",
                 "localOnly": gemini_client is False or (not settings.GEMINI_API_KEY.strip() and gemini_client is None),
                 "sourceJob": resolved_job_id,
+                "revision": document.source_revision,
+                "generationVersion": 2,
+                "sampledSections": min(48, len(segments)),
+                "model": settings.GEMINI_MODEL if bundle.method == "AI" else None,
                 "embeddingCoverage": sum(bool(v) for v in embeddings),
                 "notesMethod": ("Preserved" if existing_note else "Source excerpts" if "summary" in targets else None),
             }

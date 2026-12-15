@@ -30,7 +30,9 @@ from app.db.dependencies import get_db
 from app.db.session import SessionLocal
 from app.models.document import Document, LectureRevision
 from app.models.organization import Course, Folder, Subject, Tag
+from app.models.practice import StudyShare
 from app.models.processing_job import ProcessingJob
+from app.models.quiz import Quiz, QuizQuestion
 from app.models.tutor import TutorMessage
 from app.models.user import User
 from app.schemas.document import (
@@ -355,6 +357,7 @@ async def upload_lecture(
     folder_id: int | None = Form(default=None),
     tags: str = Form(default=""),
     allow_duplicate: bool = Form(default=False),
+    upload_key: str | None = Form(default=None, min_length=8, max_length=80),
 ):
     """Upload a lecture material, detect duplicates, link organization metadata, and process."""
     enforce_study_budget(request, current_user.id)
@@ -380,6 +383,16 @@ async def upload_lecture(
     )
 
     db.execute(select(User.id).where(User.id == current_user.id).with_for_update())
+    if upload_key:
+        existing = db.scalar(select(Document).where(Document.user_id == current_user.id,
+                                                    Document.upload_key == upload_key))
+        if existing:
+            destination.unlink(missing_ok=True)
+            if existing.file_hash != file_hash:
+                raise HTTPException(409, "This upload key already belongs to another file.")
+            job = _get_latest_jobs_map(db, [existing.id]).get(existing.id)
+            return UploadLectureResponse(lecture_id=str(existing.id), status=normalize_lecture_status(existing.status),
+                                         job_id=str(job.id) if job else None, message="Upload already accepted.")
     used = db.scalar(select(func.sum(Document.file_size)).where(Document.user_id == current_user.id)) or 0
     if used + byte_size > settings.MAX_LIBRARY_MB * 1024**2:
         destination.unlink(missing_ok=True)
@@ -427,6 +440,7 @@ async def upload_lecture(
             resolved_subject_id = matched_subject.id
 
     document = Document(
+        upload_key=upload_key,
         user_id=current_user.id,
         title=resolved_title[:255],
         subject=resolved_subject[:150],
@@ -459,7 +473,7 @@ async def upload_lecture(
             attempts=0,
             max_attempts=max(1, settings.CELERY_TASK_MAX_RETRIES + 1),
             queue_backend="background",
-            details={"targets": parsed_targets, "localOnly": current_user.local_only},
+            details={"targets": parsed_targets, "localOnly": current_user.local_only, "requestId": request.state.request_id},
         )
         db.add(job)
         db.commit()
@@ -514,6 +528,7 @@ def update_lecture(
 ):
     """Update lecture title, subject, course, folder, tags, or archive status."""
     document = _get_owned_lecture_or_404(lecture_id, current_user.id, db)
+    db.refresh(document, with_for_update=True)
     fields_set = payload.model_fields_set
     subject_obj: Subject | None = None
 
@@ -550,6 +565,8 @@ def update_lecture(
         document.tags = _resolve_user_tags(db, current_user.id, payload.tags)
     if payload.is_archived is not None:
         document.is_archived = payload.is_archived
+        if payload.is_archived:
+            db.execute(StudyShare.__table__.delete().where(StudyShare.document_id == lecture_id))
 
     db.commit()
     document = _get_owned_lecture_or_404(lecture_id, current_user.id, db)
@@ -734,7 +751,7 @@ def reprocess_lecture(
         attempts=0,
         max_attempts=max(1, settings.CELERY_TASK_MAX_RETRIES + 1),
         queue_backend="background",
-        details={"targets": list(document.targets or []), "localOnly": current_user.local_only},
+        details={"targets": list(document.targets or []), "localOnly": current_user.local_only, "requestId": request.state.request_id},
     )
     db.add(job)
     db.commit()
@@ -898,6 +915,7 @@ def delete_lecture(
 ):
     """Delete a lecture and remove its stored file from disk."""
     document = _get_owned_lecture_or_404(lecture_id, current_user.id, db)
+    db.refresh(document, with_for_update=True)
     storage_path = document.storage_path
     upload_dir = getattr(
         request.app.state, "upload_dir", settings.upload_dir_path
@@ -913,6 +931,12 @@ def delete_lecture(
         if any(str(c.get("lectureId")) == str(document.id) for c in message.citations or []):
             message.content = "This answer was removed because a source lecture was deleted."
             message.citations = []
+    # A mixed exam copies source text. Purge the whole dependent exam and its drafts.
+    dependent = select(QuizQuestion.quiz_id).where(QuizQuestion.source_document_id == lecture_id)
+    for quiz in db.scalars(select(Quiz).where(Quiz.id.in_(dependent), Quiz.document_id != lecture_id,
+                                               Quiz.user_id == current_user.id)):
+        db.delete(quiz)
+    db.execute(StudyShare.__table__.delete().where(StudyShare.document_id == lecture_id))
     db.delete(document)
     db.commit()
 

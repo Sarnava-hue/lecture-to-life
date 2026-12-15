@@ -62,6 +62,7 @@ const sampleLecture: Lecture = {
 describe("Step 5 study tools UI", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(apiClientModule.apiClient, "get").mockResolvedValue({data: []});
     vi.spyOn(apiClientModule, "isMockModeEnabled").mockReturnValue(false);
   });
 
@@ -334,6 +335,7 @@ describe("Step 5 study tools UI", () => {
         },
       ]);
 
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<PlannerPage />);
 
     const titleInput = await screen.findByPlaceholderText(
@@ -358,7 +360,9 @@ describe("Step 5 study tools UI", () => {
       screen.getByRole("button", { name: /Auto-Schedule Smart Plan/i })
     );
     await waitFor(() => {
-      expect(autoSpy).toHaveBeenCalledTimes(1);
+      expect(autoSpy).toHaveBeenNthCalledWith(1, true);
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Leader Election"));
+      expect(autoSpy).toHaveBeenNthCalledWith(2);
     });
     expect(
       await screen.findByText("Reinforce weak topic: Leader Election")

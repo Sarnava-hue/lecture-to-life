@@ -24,6 +24,7 @@ from app.schemas.study import (
     WeakAreaSchema,
     WeeklyStudyPointSchema,
 )
+from app.services.quiz_scope import available_quiz
 
 
 def _as_utc_datetime(dt: datetime) -> datetime:
@@ -50,7 +51,7 @@ def get_lecture_counts(
     ).all()
     quiz_rows = db.execute(
         select(Quiz.document_id, func.count(Quiz.id))
-        .where(Quiz.document_id.in_(document_ids))
+        .where(available_quiz(), Quiz.document_id.in_(document_ids))
         .group_by(Quiz.document_id)
     ).all()
     return dict(fc_rows), dict(quiz_rows)
@@ -76,7 +77,7 @@ def compute_learning_streak(active_dates: set[date], today: date) -> int:
 
 def is_flashcard_due(card: Flashcard, now: datetime) -> bool:
     """Return True if a flashcard is new or scheduled at/before now."""
-    if card.next_review_label == "Known" and card.is_known:
+    if card.suspended or (card.next_review_label == "Known" and card.is_known):
         return False
     if card.next_review_at is None:
         return not card.is_known
@@ -357,7 +358,7 @@ def _delayed_recall(db: Session, user_id: int) -> dict:
     ordered = db.execute(
         select(QuizAttempt.quiz_id, QuizAttempt.created_at, QuizAttempt.score_percent)
         .join(Quiz).join(Document)
-        .where(QuizAttempt.user_id == user_id, Document.is_archived.is_(False))
+        .where(available_quiz(), QuizAttempt.user_id == user_id, QuizAttempt.counted.is_(True), Document.is_archived.is_(False))
         .order_by(QuizAttempt.quiz_id, QuizAttempt.created_at, QuizAttempt.id)
         .execution_options(yield_per=250)
     )
@@ -398,10 +399,10 @@ def compute_user_analytics(db: Session, user: User) -> dict:
     doc_by_id = {doc.id: doc for doc in documents}
 
     flashcards = list(
-        db.scalars(select(Flashcard).options(defer(Flashcard.front), defer(Flashcard.back)).where(Flashcard.user_id == user.id, Flashcard.document_id.in_(doc_by_id.keys()))).all()
+        db.scalars(select(Flashcard).options(defer(Flashcard.front), defer(Flashcard.back)).where(Flashcard.suspended.is_(False), Flashcard.user_id == user.id, Flashcard.document_id.in_(doc_by_id.keys()))).all()
     )
-    quizzes = list(db.scalars(select(Quiz).where(Quiz.user_id == user.id, Quiz.document_id.in_(doc_by_id.keys()))).all())
-    scope = (QuizAttempt.user_id == user.id, QuizAttempt.quiz_id.in_([q.id for q in quizzes]))
+    quizzes = list(db.scalars(select(Quiz).where(available_quiz(), Quiz.user_id == user.id, Quiz.document_id.in_(doc_by_id.keys()))).all())
+    scope = (QuizAttempt.counted.is_(True), QuizAttempt.user_id == user.id, QuizAttempt.quiz_id.in_([q.id for q in quizzes]))
     newest = (QuizAttempt.created_at.desc(), QuizAttempt.id.desc())
     ranked = select(
         QuizAttempt.id, func.row_number().over(partition_by=QuizAttempt.quiz_id, order_by=newest).label("rank")
@@ -518,7 +519,7 @@ def compute_user_analytics(db: Session, user: User) -> dict:
     total_materials = total_lectures
     study_note_count = (
         db.scalar(
-            select(func.count(StudyNote.id)).where(StudyNote.user_id == user.id, StudyNote.document_id.in_(doc_by_id.keys()))
+            select(func.count(StudyNote.id)).where(StudyNote.trashed_at.is_(None), StudyNote.user_id == user.id, StudyNote.document_id.in_(doc_by_id.keys()))
         )
         or 0
     )

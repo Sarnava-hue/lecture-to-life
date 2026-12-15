@@ -14,6 +14,7 @@ import {
   YAxis,
 } from "recharts";
 import { AlertTriangle, Award, BookOpen, Clock3, Flame, Loader2 } from "lucide-react";
+import DelayedRecall from "./DelayedRecall";
 import StatCard from "@/components/dashboard/StatCard";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -122,6 +123,7 @@ export default function ProgressDashboard() {
         </p>
       </div>
 
+      {!isMockModeEnabled() && <DelayedRecall />}
       {loadError && (
         <p
           role="alert"

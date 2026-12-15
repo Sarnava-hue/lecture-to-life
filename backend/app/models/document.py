@@ -151,6 +151,8 @@ class Document(Base):
         nullable=False,
     )
 
+    upload_key: Mapped[str | None] = mapped_column(String(80), index=True)
+    source_revision: Mapped[int] = mapped_column(default=0, server_default="0")
     transcript_override: Mapped[str | None] = mapped_column(Text, deferred=True)
     diagram_masks: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONVariant, default=list, server_default="[]", nullable=False, deferred=True

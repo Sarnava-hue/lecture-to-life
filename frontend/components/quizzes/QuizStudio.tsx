@@ -28,7 +28,9 @@ import {
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Textarea } from "@/components/ui/textarea";
-import { extractApiErrorMessage, isMockModeEnabled } from "@/lib/api-client";
+import CourseExam from "./CourseExam";
+import AnswerReview from "./AnswerReview";
+import { apiClient, extractApiErrorMessage, isMockModeEnabled } from "@/lib/api-client";
 import { quizzesData } from "@/lib/mock-data";
 import {
   checkQuizQuestion,
@@ -72,6 +74,7 @@ function formatDuration(seconds: number): string {
 
 function setResumeUrl(id: string) {
   const url = new URL(window.location.href);
+  url.searchParams.delete("attempt");
   if (id) url.searchParams.set("resumeQuiz", id);
   else url.searchParams.delete("resumeQuiz");
   window.history.replaceState(null, "", url);
@@ -84,6 +87,7 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
     mockMode ? quizzesData : []
   );
   const [lectures, setLectures] = useState<Lecture[]>([]);
+  const [historyLimit,setHistoryLimit] = useState(6);
   const [attempts, setAttempts] = useState<QuizAttemptHistoryItem[]>([]);
   const [loading, setLoading] = useState(!mockMode);
   const [loadError, setLoadError] = useState("");
@@ -168,7 +172,7 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
     }
 
     let cancelled = false;
-    void Promise.all([fetchQuizzes(), fetchLectures(), fetchQuizAttempts()])
+    void Promise.all([fetchQuizzes(), fetchLectures().catch(()=>[]), fetchQuizAttempts().catch(()=>[])])
       .then(([loadedQuizzes, loadedLectures, loadedAttempts]) => {
         if (cancelled) {
           return;
@@ -179,7 +183,22 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
         setAttempts(loadedAttempts);
         setGenLectureId(initialLectureId || readyLectures[0]?.id || "");
         setLoadError("");
-        const resume = new URL(window.location.href).searchParams.get("resumeQuiz");
+        const params = new URL(window.location.href).searchParams;
+        const historic = params.get("attempt");
+        if (historic && /^\d+$/.test(historic)) {
+          void apiClient.get<SubmitQuizResponse>("/api/v1/quizzes/attempts/"+historic).then(({data})=>{
+            if (cancelled) return;
+            const quiz = loadedQuizzes.find(q => q.id === data.quizId);
+            if (!quiz) {setLoadError("This quiz is unavailable.");return;}
+            setActiveQuiz(quiz);
+            setAttemptResult(data);
+            const prior = loadedAttempts.find(a=>a.id===historic);
+            setElapsedSeconds(prior?.elapsedSeconds ?? 0);
+            setQuizMode(prior?.mode === "exam" ? "exam" : "practice");
+          }).catch(err=>{if (!cancelled) setLoadError(extractApiErrorMessage(err).message);});
+          return;
+        }
+        const resume = params.get("resumeQuiz") || params.get("quizId");
         const match = loadedQuizzes.find(q => resume ? q.id === resume : q.lectureId === initialLectureId);
         if (match) void startQuiz(match);
       })
@@ -213,12 +232,13 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
         const result = await submitQuizAttempt({
           quizId: activeQuiz.id,
           runId: runId || undefined,
+          taskId: Number(new URLSearchParams(location.search).get("taskId")) || undefined,
           answers: finalAnswers,
           textAnswers: finalTextAnswers,
           elapsedSeconds,
           mode: quizMode,
         });
-        setBestScores((prev) => ({
+        if (result.counted !== false) setBestScores((prev) => ({
           ...prev,
           [activeQuiz.id]: Math.max(
             prev[activeQuiz.id] ?? activeQuiz.bestScore ?? 0,
@@ -226,7 +246,10 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
           ),
         }));
         setAttemptResult(result);
-        if (!mockMode) setResumeUrl("");
+        if (!mockMode) {
+          setResumeUrl("");
+          if(result.attemptId) window.history.replaceState(null, "", "/quizzes?attempt="+result.attemptId);
+        }
         if (!mockMode) {
           void fetchQuizAttempts()
             .then((rows) => setAttempts(rows))
@@ -491,6 +514,7 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
           )}
         </div>
 
+        {!mockMode && lectures.length > 0 && <CourseExam lectures={lectures} onCreated={quiz=>setQuizzes(old=>[quiz,...old])} />}
         {builderOpen && (
           <Card className="rounded-2xl py-5 shadow-sm">
             <CardHeader className="px-5">
@@ -755,7 +779,8 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-2.5 px-5">
-              {attempts.slice(0, 6).map((item) => (
+              {historyLimit < attempts.length && <Button variant="outline" onClick={()=>setHistoryLimit(n=>n+10)}>Show more attempts</Button>}
+              {attempts.slice(0, historyLimit).map((item) => (
                 <div
                   key={item.id}
                   className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/20 p-3 text-sm"
@@ -768,6 +793,8 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
                       {item.subject} · {item.mode} · {item.correctCount}/
                       {item.totalQuestions} correct · {formatDuration(item.elapsedSeconds)}
                     </p>
+                    {!mockMode && <a className="text-primary underline" href={"/quizzes?attempt="+item.id}>Review this attempt</a>}
+                    {item.counted === false && <p>Excluded from automatic progress</p>}
                     {item.missed?.map(result => {
                       const quiz = quizzes.find(q => q.id === item.quizId);
                       const question = quiz?.questions.find(q => q.id === result.questionId);
@@ -841,6 +868,7 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
                 {formatDuration(elapsedSeconds)}
               </p>
 
+              {attemptResult.counted === false && <p className="mt-2 text-sm" role="status">This score is excluded from automatic progress. Review written responses or flagged items below.</p>}
               {attemptResult.weakTopics && attemptResult.weakTopics.length > 0 && (
                 <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
                   <span className="text-xs text-muted-foreground">
@@ -931,6 +959,7 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
                       No exact match. Compare the ideas in your answer with the source. Different wording can still be valid.
                     </p>
                   )}
+                  {graded && !mockMode && attemptResult.attemptId && <AnswerReview result={graded} question={question} attempt={attemptResult} onChange={setAttemptResult} />}
                   {resolvedExplanation && (
                     <p className="rounded-lg bg-muted/50 p-3 text-xs leading-5 text-muted-foreground">
                       {resolvedExplanation}
@@ -1030,6 +1059,10 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
             Question {questionIndex + 1} of {activeQuiz.questions.length}
           </span>
           <span>Source: {currentQuestion.sourceRef}</span>
+          {currentQuestion.sourceRevision != null && lectures.some(item =>
+            item.id === currentQuestion.sourceDocumentId && item.sourceRevision != null &&
+            currentQuestion.sourceRevision !== item.sourceRevision
+          ) && <span role="status">This question uses an earlier transcript. Check its source after answering.</span>}
         </div>
         <Progress aria-label="Quiz progress" value={progressValue} />
       </div>

@@ -14,7 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
-import { extractApiErrorMessage, isMockModeEnabled } from "@/lib/api-client";
+import { apiClient, extractApiErrorMessage, isMockModeEnabled } from "@/lib/api-client";
 import { initialTutorMessages, lecturesData } from "@/lib/mock-data";
 import {
   askTutor,
@@ -87,7 +87,21 @@ export default function TutorWorkspace({
     return initialLectureId;
   });
   const abortRef = useRef<AbortController | null>(null);
-  const [chatSession, setChatSession] = useState("");
+  const [chatSession, setChatSession] = useState(() => typeof window === "undefined" ? "" : new URLSearchParams(location.search).get("thread") || "");
+  const [archived,setArchived]=useState<{id:string; title:string}[]>([]);
+  const [notice,setNotice]=useState("");
+  async function manageThread(id:string,change:{title?:string;archived?:boolean}|null){
+    const url="/api/v1/tutor/threads/"+encodeURIComponent(id);
+    const params={lecture_id:scopeId};
+    try{
+      if(change) await apiClient.patch(url,change,{params});
+      else await apiClient.delete(url,{params});
+      setThreads(await fetchThreads(scopeId));
+      setArchived((await apiClient.get("/api/v1/tutor/threads",{params:{...params,archived:true}})).data);
+      if(!change || change.archived) handleResetChat();
+      else if(change.archived===false) selectChat(id);
+    }catch(err){setHistoryError(extractApiErrorMessage(err).message);}
+  }
   const [threads, setThreads] = useState<{id: string; title: string}[]>([]);
   const [loading, setLoading] = useState(!mockMode);
   function selectChat(id: string, scope = scopeId) {
@@ -95,6 +109,11 @@ export default function TutorWorkspace({
     setIsResponding(false);
     setMessages(initialTutorMessages);
     setLoading(!mockMode);
+    const url=new URL(location.href);
+    url.searchParams.set("lectureId",scope);
+    if(id) url.searchParams.set("thread",id); else url.searchParams.delete("thread");
+    window.history.replaceState(null,"",url);
+    setArchived([]);setNotice("");
     setScopeId(scope);
     setChatSession(id);
     setInput("");
@@ -140,6 +159,8 @@ export default function TutorWorkspace({
     }
 
     let cancelled = false;
+    void apiClient.get("/api/v1/tutor/threads",{params:{lecture_id:scopeId,archived:true}})
+      .then(res=>{if(!cancelled)setArchived(res.data);}).catch(()=>{});
     void fetchThreads(scopeId).then((list) => {
       if (cancelled) return [];
       setThreads(list);
@@ -179,7 +200,7 @@ export default function TutorWorkspace({
     setMessages(initialTutorMessages);
   }
 
-  async function handleSendMessage(text: string) {
+  async function handleSendMessage(text: string, style=responseStyle) {
     const trimmed = text.trim();
     if (loading || !trimmed || isResponding) {
       return;
@@ -210,20 +231,20 @@ export default function TutorWorkspace({
           threadId: chatSession,
           lectureId: scopeId === "all" ? undefined : scopeId,
           mode: tutorMode,
-          responseStyle,
+          responseStyle: style,
         },
         controller.signal
       );
 
       if (controller.signal.aborted) return;
-      setThreads(prev => [{id: chatSession, title: trimmed.slice(0,80)}, ...prev.filter(t => t.id !== chatSession)]);
+      setThreads(prev => [{id: chatSession, title: prev.find(t=>t.id===chatSession)?.title || trimmed.slice(0,80)}, ...prev.filter(t => t.id !== chatSession)]);
       const aiMsg: TutorMessage = {
         id: `a-${chatSession}-${nextOrdinal + 1}`,
         role: "assistant",
         content: reply.answer,
         timestamp: "Just now",
         mode: reply.mode ?? tutorMode,
-        responseStyle: reply.responseStyle ?? responseStyle,
+        responseStyle: reply.responseStyle ?? style,
         citations: reply.citations,
       };
       setMessages((prev) => [...prev, aiMsg]);
@@ -258,9 +279,11 @@ export default function TutorWorkspace({
     }
   }
 
+  const selected = lectures.find(l=>l.id===scopeId);
   const prompts =
     mockMode ? suggestedPromptsByScope[scopeId] ?? suggestedPromptsByScope.all :
-      ["Summarize the main points", "Give me a hint about this lecture", "What are the key concepts?"];
+      selected ? ["Summarize the main points", "What are the key concepts?", ...selected.summary.split(/[.!?]/).filter(s=>s.trim().length>15).slice(0,2).map(s=>"Explain “"+s.trim().slice(0,90)+"”")] :
+      lectures.length ? ["Summarize the main points", "What are the key concepts?"] : [];
 
   return (
     <div className="space-y-6">
@@ -269,9 +292,24 @@ export default function TutorWorkspace({
           <h1 className="text-3xl font-bold text-foreground">AI Tutor</h1>
           <p className="mt-1.5 text-muted-foreground">
             Ask questions grounded in your uploaded lectures with source citations.
+            {!mockMode && " If cloud processing is enabled, Gemini can receive your question and relevant excerpts. Choose local-only in Settings to opt out."}
           </p>
         </div>
 
+        {!mockMode && <details className="text-sm">
+          <summary className="cursor-pointer">Manage chats</summary>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {threads.some(t=>t.id===chatSession) && <>
+              <Button variant="outline" size="sm" disabled={isResponding} onClick={()=>{
+                const title=window.prompt("Conversation name");if(title?.trim())void manageThread(chatSession,{title});
+              }}>Rename</Button>
+              <Button variant="outline" size="sm" disabled={isResponding} onClick={()=>void manageThread(chatSession,{archived:true})}>Archive</Button>
+              <Button variant="outline" size="sm" disabled={isResponding} onClick={()=>{if(window.confirm("Permanently delete this chat?"))void manageThread(chatSession,null);}}>Delete chat</Button>
+            </>}
+            {archived.map(t=><Button key={t.id} variant="outline" size="sm" onClick={()=>void manageThread(t.id,{archived:false})}>Restore {t.title.slice(0,30)}</Button>)}
+            {!threads.length && !archived.length && "Your saved chats will appear here."}
+          </div>
+        </details>}
         {threads.length > 0 && <select aria-label="Conversation" className="max-w-64 border rounded-lg bg-background p-2" value={chatSession}
           onChange={event => selectChat(event.target.value)}>
           {!threads.some(t => t.id === chatSession) && <option value={chatSession}>New conversation</option>}
@@ -397,6 +435,8 @@ export default function TutorWorkspace({
         </Card>
 
         <Card className="order-first lg:order-none flex h-[min(70dvh,600px)] min-w-0 flex-col rounded-2xl py-0 shadow-sm lg:col-span-3">
+          {notice && <p role="status">{notice}</p>}
+          {!mockMode && !lectures.length && <Link href="/lectures/upload" className="underline">Upload a lecture for source-based help</Link>}
           {historyError && (
             <p
               role="alert"
@@ -432,7 +472,19 @@ export default function TutorWorkspace({
                         : "border border-border bg-muted/40 text-foreground"
                     }`}
                   >
-                    <p className="whitespace-pre-line">{message.content}</p>
+                    <p className="whitespace-pre-line break-words">{message.content}</p>
+                    {!isUser && message.responseStyle==="hint" && <Button disabled={isResponding} size="sm" variant="outline"
+                      onClick={()=>void handleSendMessage("Explain that step and show the answer.","explanation")}>Reveal explanation</Button>}
+                    {!mockMode && !isUser && message.citations?.[0]?.lectureId && message.responseStyle!=="hint" &&
+                      <Button variant="outline" size="sm" onClick={async()=>{
+                        const ref=message.citations?.[0];if(!ref)return;
+                        try{
+                          await apiClient.post("/api/v1/flashcards",{lectureId:ref.lectureId,
+                            front:messages.slice(0,messages.indexOf(message)).reverse().find(m=>m.role==="user")?.content.slice(0,2000)||ref.reference,
+                            back:message.content.slice(0,4000),sourceRef:ref.reference,deck:"Tutor practice"});
+                          setNotice("Saved to Tutor practice in Flashcards.");
+                        }catch(err){setNotice(extractApiErrorMessage(err).message);}
+                      }}>Save as card</Button>}
 
                     {!isUser && message.mode && (
                       <div className="flex flex-wrap gap-1.5 pt-0.5">

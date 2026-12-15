@@ -10,6 +10,7 @@ from app.models.document import Document, LectureRevision
 from app.models.flashcard import Flashcard
 from app.models.organization import Course, Folder, Subject, Tag, document_tags
 from app.models.planner import StudyPlanTask
+from app.models.practice import RecallObservation
 from app.models.quiz import Quiz, QuizAttempt, QuizQuestion, QuizRun
 from app.models.study_note import StudyNote
 from app.models.tutor import StudyActivityLog, TutorMessage
@@ -28,10 +29,10 @@ def build_study_archive(db: Session, user: User):
             tables = {
                 model.__tablename__: select(model.__table__).where(model.user_id == user.id)
                 for model in (Course, Subject, Tag, Folder, StudyNote, Quiz, QuizAttempt,
-                              Flashcard, StudyPlanTask, TutorMessage, StudyActivityLog)
+                              RecallObservation, Flashcard, StudyPlanTask, TutorMessage, StudyActivityLog)
             }
             public_fields = [column for column in Document.__table__.columns
-                             if column.name not in {"storage_path", "file_hash", "error_message"}]
+                             if column.name not in {"storage_path", "file_hash", "error_message", "upload_key"}]
             tables.update(
                 documents=select(*public_fields).where(Document.user_id == user.id),
                 revisions=select(LectureRevision.__table__).where(LectureRevision.document_id.in_(docs)),

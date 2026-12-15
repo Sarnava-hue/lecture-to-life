@@ -1,8 +1,10 @@
 import json
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 
@@ -90,7 +92,9 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_secret(self) -> "Settings":
-        if self.ENVIRONMENT.lower() == "production":
+        self.ENVIRONMENT = self.ENVIRONMENT.strip().lower()
+        if self.ENVIRONMENT in {"prod", "production"}:
+            self.ENVIRONMENT = "production"
             if (
                 self.SECRET_KEY.strip() in _PLACEHOLDER_SECRETS
                 or len(self.SECRET_KEY.strip()) < 32
@@ -98,8 +102,17 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "SECRET_KEY must be a random string of at least 32 characters in production."
                 )
-            if not self.FRONTEND_URL.startswith("https://") or any(
-                not origin.startswith("https://") for origin in self.CORS_ORIGINS
+            database = make_url(self.DATABASE_URL)
+            if database.get_backend_name() != "postgresql" or (database.password or "").casefold() in {
+                "postgres", "password", "changeme", "ci_postgres_password"
+            }:
+                raise ValueError("Use PostgreSQL and replace the development database credentials.")
+            if not self.RATE_LIMIT_ENABLED:
+                raise ValueError("Enable request limits in production.")
+            if not self.CORS_ORIGINS or any(
+                url.scheme != "https" or not url.hostname or "*" in url.hostname or url.username is not None
+                or url.fragment or url.query or url.path not in ("", "/")
+                for url in map(urlsplit, [self.FRONTEND_URL, *self.CORS_ORIGINS])
             ):
                 raise ValueError("Production requires explicit HTTPS frontend and CORS origins.")
             if not self.SMTP_HOST.strip() or self.SMTP_FROM_EMAIL.endswith(".local"):

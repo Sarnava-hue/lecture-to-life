@@ -2,6 +2,7 @@
 
 import { downloadDeck } from "@/lib/deck-export";
 
+import {pendingReviews,queueReview,syncReviews} from "@/lib/offline-reviews";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   Bookmark,
@@ -199,6 +200,29 @@ export default function FlashcardStudio({
   const [queue, setQueue] = useState<string[] | null>(null);
   const [reviewSaving, setReviewSaving] = useState(false);
   const savingRef = useRef(false);
+  const [deckName,setDeckName]=useState("");
+  const [newDeck,setNewDeck]=useState("General");
+  const [paused,setPaused]=useState(false);
+  const [shortcuts,setShortcuts]=useState(true);
+  const [allowOffline,setAllowOffline]=useState(false);
+  const [pending,setPending]=useState(0);
+  const [now,setNow]=useState(0);
+  const flush=useCallback(async()=>{
+    try {
+      await syncReviews(saved=>setCards(rows=>rows.map(c=>c.id===saved.id?saved:c)));
+      setLoadError("");
+    } catch(err){ setLoadError(extractApiErrorMessage(err).message); }
+    finally {setPending(pendingReviews().length);}
+  },[]);
+  useEffect(()=>{
+    if(mockMode) return;
+    const refresh=()=>setNow(Date.now());
+    const timer=window.setInterval(refresh,30000);
+    const first=window.setTimeout(()=>{refresh();setPending(pendingReviews().length);},0);
+    window.addEventListener("focus",refresh);
+    window.addEventListener("online",flush);
+    return ()=>{clearTimeout(first);clearInterval(timer);window.removeEventListener("focus",refresh);window.removeEventListener("online",flush);};
+  },[mockMode,flush]);
   const [cardSearch, setCardSearch] = useState("");
   const deck = useMemo(() => {
     if (queue) {
@@ -206,6 +230,7 @@ export default function FlashcardStudio({
       return queue.map(id => byId.get(id)).filter((c): c is Flashcard => Boolean(c));
     }
     return cards.filter((card) => {
+      if (Boolean(card.suspended)!==paused || (deckName && (card.deck || "General")!==deckName)) return false;
       if (cardSearch && ![card.front, card.back, card.topic].join(" ").toLowerCase().includes(cardSearch.toLowerCase())) return false;
       const matchesLecture =
         lectureFilter === "all" || card.lectureId === lectureFilter;
@@ -213,14 +238,14 @@ export default function FlashcardStudio({
         return false;
       }
       if (masteryFilter === "due") {
-        return card.isDue ?? card.mastery !== "mastered";
+        return card.nextReviewAt && now ? Date.parse(card.nextReviewAt)<=now : card.isDue ?? card.mastery !== "mastered";
       }
       if (masteryFilter === "bookmarked") {
         return Boolean(card.isBookmarked);
       }
       return masteryFilter === "all" || card.mastery === masteryFilter;
     });
-  }, [cards, lectureFilter, masteryFilter, queue, cardSearch]);
+  }, [cards, lectureFilter, masteryFilter, queue, cardSearch, deckName, paused, now]);
 
   const safeIndex = deck.length > 0 ? Math.min(currentIndex, deck.length - 1) : 0;
   const currentCard = deck[safeIndex];
@@ -231,7 +256,7 @@ export default function FlashcardStudio({
       nextReviewLabel: string,
       ratingValue?: "again" | "hard" | "good" | "easy"
     ) => {
-      if (!currentCard || savingRef.current) {
+      if (!currentCard || currentCard.suspended || savingRef.current) {
         return;
       }
 
@@ -274,12 +299,18 @@ export default function FlashcardStudio({
         setCurrentIndex(next);
       }
 
-      void reviewFlashcard({
-        flashcardId: targetCardId,
-        rating: resolvedRating,
-        nextMastery,
-        nextReviewLabel,
-      })
+      const payload = {
+        taskId: next === -1 ? Number(new URLSearchParams(location.search).get("taskId")) || undefined : undefined,
+        eventId:crypto.randomUUID(), expectedUpdate:currentCard.updatedAt,
+        flashcardId:targetCardId, rating:resolvedRating, nextMastery, nextReviewLabel,
+      };
+      const save=async()=>{
+        if(allowOffline && !navigator.onLine){
+          queueReview(payload);setPending(pendingReviews().length);return;
+        }
+        return reviewFlashcard(payload);
+      };
+      void save()
         .then((updated) => {
           if (updated) {
             setCards((prev) =>
@@ -301,12 +332,12 @@ export default function FlashcardStudio({
           setReviewSaving(false);
         });
     },
-    [currentCard, deck, safeIndex, queue]
+    [currentCard, deck, safeIndex, queue, allowOffline]
   );
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
-      if (event.repeat || event.metaKey || event.ctrlKey || addOpen || genOpen || sessionDone || !currentCard) {
+      if (!shortcuts || event.repeat || event.metaKey || event.ctrlKey || addOpen || genOpen || sessionDone || !currentCard) {
         return;
       }
 
@@ -335,7 +366,7 @@ export default function FlashcardStudio({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [addOpen, genOpen, currentCard, handleRate, isFlipped, sessionDone]);
+  }, [shortcuts, addOpen, genOpen, currentCard, handleRate, isFlipped, sessionDone]);
 
   function resetSession(nextLecture = lectureFilter, nextMastery = masteryFilter) {
     if (savingRef.current) return;
@@ -402,7 +433,7 @@ export default function FlashcardStudio({
     setFormError("");
     try {
       if (editing) {
-        const changes = { front: newFront.trim(), back: newBack.trim(), hint: newHint.trim(), topic: newTopic.trim(), difficulty: newDifficulty };
+        const changes = { deck:newDeck, front: newFront.trim(), back: newBack.trim(), hint: newHint.trim(), topic: newTopic.trim(), difficulty: newDifficulty };
         const saved = mockMode ? changes : await updateFlashcard(editing, changes);
         setCards(list => list.map(card => card.id === editing ? {...card, ...saved} : card));
         setEditing(null);
@@ -410,6 +441,7 @@ export default function FlashcardStudio({
         return;
       }
       const created = await createFlashcard({
+        deck:newDeck,
         lectureId: newLectureId,
         front: newFront.trim(),
         back: newBack.trim(),
@@ -418,6 +450,7 @@ export default function FlashcardStudio({
         difficulty: newDifficulty,
       });
 
+      setDeckName(created.deck || "");setPaused(false);
       resetSession(newLectureId, 'all');
       setCards((prev) => [created, ...prev]);
       setNewFront("");
@@ -444,6 +477,7 @@ export default function FlashcardStudio({
     setFormError("");
     try {
       const generated = await generateFlashcards({
+        deck:newDeck,
         lectureId: genLectureId,
         topic: genTopic.trim() || undefined,
         difficulty: genDifficulty,
@@ -563,6 +597,19 @@ export default function FlashcardStudio({
       </div>
 
       <div className="flex flex-wrap gap-2">
+        <select aria-label="Named deck" className="h-10 max-w-full rounded-lg border bg-background px-2" value={deckName} onChange={e=>{setDeckName(e.target.value);resetSession();}}>
+          <option value="">All named decks</option>
+          {Array.from(new Set(cards.map(c=>c.deck || "General"))).map(d=><option key={d}>{d}</option>)}
+        </select>
+        <label><input type="checkbox" checked={shortcuts} onChange={e=>setShortcuts(e.target.checked)}/> Keyboard shortcuts</label>
+        {!mockMode && <>
+          <label><input type="checkbox" checked={paused} onChange={e=>{setPaused(e.target.checked);resetSession();}}/> Suspended cards</label>
+          <label><input type="checkbox" checked={allowOffline} onChange={e=>setAllowOffline(e.target.checked)}/> Queue offline ratings on this device</label>
+          {pending>0 && <><Button variant="outline" onClick={()=>void flush()}>Sync {pending} pending</Button>
+          <Button variant="outline" onClick={()=>{
+            if(window.confirm("Discard unsynced ratings?")){pendingReviews().forEach(k=>localStorage.removeItem(k));setPending(0);}
+          }}>Discard pending</Button></>}
+        </>}
         <input type="search" className="h-10 rounded-lg border px-3 text-sm" placeholder="Find a card or topic" aria-label="Find a card or topic" value={cardSearch} disabled={reviewSaving} onChange={event => { setCardSearch(event.target.value); resetSession(); }} />
         <Button variant="outline" disabled={!deck.length} onClick={() => downloadDeck(deck,"csv")}>Export CSV</Button>
         <Button variant="outline" disabled={!deck.length} title="Save a private, standalone copy without synced reviews" onClick={() => downloadDeck(deck,"html")}>Save offline deck</Button>
@@ -634,7 +681,7 @@ export default function FlashcardStudio({
               <span>
                 Card {safeIndex + 1} of {deck.length}
               </span>
-              <span>Space to flip · Keys 1–4 to rate</span>
+              <span>{shortcuts ? "Space to flip · Keys 1–4 to rate" : "Shortcuts disabled"}</span>
             </div>
             <Progress aria-label="Review session" value={progressPercent} />
           </div>
@@ -704,9 +751,16 @@ export default function FlashcardStudio({
                 </span>
               </button>
 
-              <div className="flex justify-center gap-2">
+              {currentCard.outdated && <p role="status">The source transcript changed. Check this card before studying.</p>}
+              <div className="flex flex-wrap justify-center gap-2">
+                {!mockMode && <Button variant="ghost" size="sm" disabled={reviewSaving} onClick={async()=>{
+                  try{
+                    const saved = await updateFlashcard(currentCard.id,{suspended:!currentCard.suspended});
+                    setCards(items=>items.map(c=>c.id===saved.id?saved:c));resetSession();
+                  } catch(err){setLoadError(extractApiErrorMessage(err).message);}
+                }}>{currentCard.suspended?"Resume card":"Suspend card"}</Button>}
                 <Button variant="ghost" size="sm" disabled={reviewSaving} onClick={() => {
-                  setEditing(currentCard.id); setNewLectureId(currentCard.lectureId);
+                  setNewDeck(currentCard.deck || "General"); setEditing(currentCard.id); setNewLectureId(currentCard.lectureId);
                   setNewFront(currentCard.front); setNewBack(currentCard.back);
                   setNewHint(currentCard.hint ?? ""); setNewTopic(currentCard.topic ?? "");
                   setNewDifficulty(currentCard.difficulty ?? "Medium"); setAddOpen(true);
@@ -749,7 +803,7 @@ export default function FlashcardStudio({
                     {ratingActions.map((action) => (
                       <Button
                         key={action.label}
-                        disabled={reviewSaving}
+                        disabled={reviewSaving || currentCard.suspended}
                         type="button"
                         variant={action.variant}
                         onClick={() =>
@@ -829,6 +883,7 @@ export default function FlashcardStudio({
           </DialogHeader>
 
           <form onSubmit={handleAddCard} className="space-y-4">
+            <label className="block text-sm">Deck name<Input required maxLength={100} value={newDeck} onChange={event=>setNewDeck(event.target.value)} /></label>
             <div className="space-y-1.5">
               <label htmlFor="new-card-lecture" className="text-xs font-medium">
                 Lecture
@@ -951,6 +1006,7 @@ export default function FlashcardStudio({
           </DialogHeader>
 
           <form onSubmit={handleGenerateCards} className="space-y-4">
+            <label className="block text-sm">Deck name<Input required maxLength={100} value={newDeck} onChange={event=>setNewDeck(event.target.value)} /></label>
             <div className="space-y-1.5">
               <label htmlFor="gen-card-lecture" className="text-xs font-medium">
                 Lecture

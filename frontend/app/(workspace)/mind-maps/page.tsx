@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Upload,
 } from "lucide-react";
+import { positionedNodes } from "@/lib/map-layout";
 import ConceptMap from "@/components/lectures/ConceptMap";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -109,7 +110,7 @@ export default function MindMapsPage() {
         lectureId: activeLecture.id,
         title: activeLecture.title,
         subject: activeLecture.subject,
-        nodes: activeLecture.conceptNodes,
+        nodes: positionedNodes(activeLecture),
         edges: activeLecture.conceptEdges,
       },
       null,
@@ -254,6 +255,8 @@ export default function MindMapsPage() {
 
           <CardContent className="px-5">
             <ConceptMap
+              key={`${activeLecture?.id}-${activeLecture?.sourceRevision}-${activeLecture?.conceptNodes.length}`}
+              lecture={activeLecture ?? undefined}
               nodesData={activeLecture?.conceptNodes ?? []}
               edgesData={activeLecture?.conceptEdges ?? []}
               heightClassName="h-[520px]"

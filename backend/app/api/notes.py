@@ -1,4 +1,5 @@
 import re
+from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -21,6 +22,7 @@ from app.schemas.study import study_level
 from app.services.export_service import (
     export_note_to_docx_bytes,
     export_note_to_pdf_bytes,
+    note_markdown,
 )
 from app.services.gemini_service import generate_structured_study_note
 
@@ -36,6 +38,7 @@ def _note_to_response(note: StudyNote, document: Document | None = None) -> Stud
     subject = doc.subject if doc is not None else "General"
     return StudyNoteResponse(
         id=str(note.id),
+        outdated=bool(doc and note.source_revision is not None and note.source_revision != doc.source_revision),
         lectureId=str(note.document_id),
         lectureTitle=lecture_title,
         subject=subject,
@@ -66,7 +69,7 @@ def _get_owned_note_or_404(note_id: int, user_id: int, db: Session) -> StudyNote
     note = db.scalar(
         select(StudyNote)
         .options(selectinload(StudyNote.document))
-        .where(StudyNote.id == note_id, StudyNote.user_id == user_id)
+        .where(StudyNote.id == note_id, StudyNote.user_id == user_id, StudyNote.trashed_at.is_(None))
     )
     if note is None:
         raise HTTPException(
@@ -112,8 +115,8 @@ def list_study_notes(
     stmt = (
         select(StudyNote)
         .join(Document, StudyNote.document_id == Document.id)
-        .options(selectinload(StudyNote.document).load_only(Document.id, Document.title, Document.filename, Document.subject))
-        .where(StudyNote.user_id == current_user.id, Document.is_archived.is_(False))
+        .options(selectinload(StudyNote.document).load_only(Document.id, Document.title, Document.filename, Document.subject, Document.source_revision))
+        .where(StudyNote.user_id == current_user.id, StudyNote.trashed_at.is_(None), Document.is_archived.is_(False))
     )
     if lecture_id:
         try:
@@ -158,7 +161,7 @@ def generate_study_note(
 
     document = db.scalar(
         select(Document).where(
-            Document.id == doc_id,
+            Document.id == doc_id, Document.is_archived.is_(False),
             Document.user_id == current_user.id,
         )
     )
@@ -187,6 +190,7 @@ def generate_study_note(
     )
 
     note = StudyNote(
+        source_revision=document.source_revision,
         user_id=current_user.id,
         document_id=document.id,
         title=(payload.title.strip() if payload.title else structured["title"])[:255],
@@ -291,8 +295,36 @@ def delete_study_note(
 ):
     """Delete an owned study note."""
     note = _get_owned_note_or_404(note_id, current_user.id, db)
-    db.delete(note)
+    note.trashed_at = datetime.now(timezone.utc)
     db.commit()
+
+
+@router.get("/trash/list")
+def trash(current_user: Annotated[User, Depends(get_current_user)], db: Annotated[Session, Depends(get_db)]):
+    items = db.execute(select(StudyNote.id, StudyNote.title, StudyNote.trashed_at).join(Document)
+                       .where(StudyNote.user_id == current_user.id, StudyNote.trashed_at.is_not(None),
+                              Document.is_archived.is_(False)).order_by(StudyNote.trashed_at.desc()))
+    return [{"id": str(row.id), "title": row.title, "removed": row.trashed_at} for row in items]
+
+
+@router.post("/{note_id}/restore", response_model=StudyNoteResponse)
+def restore_note(note_id: int, current_user: Annotated[User, Depends(get_current_user)],
+                 db: Annotated[Session, Depends(get_db)]):
+    note = db.scalar(select(StudyNote).join(Document).where(Document.is_archived.is_(False),
+                                             StudyNote.id == note_id, StudyNote.user_id == current_user.id,
+                                             StudyNote.trashed_at.is_not(None)).with_for_update())
+    if not note:
+        raise HTTPException(404, "Note not in trash.")
+    note.trashed_at = None
+    db.commit()
+    return _note_to_response(note)
+
+
+@router.get("/{note_id}/markdown")
+def preview_markdown(note_id: int, current_user: Annotated[User, Depends(get_current_user)],
+                     db: Annotated[Session, Depends(get_db)], include_personal: bool = False):
+    note = _get_owned_note_or_404(note_id, current_user.id, db)
+    return {"text": note_markdown(note, include_personal)}
 
 
 @router.get("/{note_id}/export")
@@ -300,6 +332,7 @@ def export_study_note(
     note_id: int,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
+    include_personal: bool = True,
     export_format: str = Query(default="pdf", alias="format"),
 ):
     """Export an owned StudyNote as a downloadable PDF or DOCX document."""
@@ -320,13 +353,13 @@ def export_study_note(
 
     if fmt == "pdf":
         data = export_note_to_pdf_bytes(
-            note=note, lecture_title=lecture_title, subject=subject
+            note=note, lecture_title=lecture_title, subject=subject, include_personal=include_personal
         )
         media_type = "application/pdf"
         filename = f"{safe_base or 'study-notes'}.pdf"
     else:
         data = export_note_to_docx_bytes(
-            note=note, lecture_title=lecture_title, subject=subject
+            note=note, lecture_title=lecture_title, subject=subject, include_personal=include_personal
         )
         media_type = (
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document"

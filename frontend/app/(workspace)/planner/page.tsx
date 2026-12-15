@@ -30,6 +30,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
+import Availability from "@/components/Availability";
 import { extractApiErrorMessage, isMockModeEnabled } from "@/lib/api-client";
 import {
   autoScheduleStudyPlan,
@@ -143,6 +144,15 @@ export default function PlannerPage() {
     setAutoScheduling(true);
     setError("");
     try {
+      const plan = await autoScheduleStudyPlan(true);
+      if (!plan.length) {
+        setError("No new tasks fit. Check your available time, exam date and pending tasks.");
+        return;
+      }
+      const preview = plan.map(task =>
+        `${task.scheduledDate} · ${task.durationMinutes} min · ${task.title}\n${task.notes}`
+      ).join("\n\n");
+      if (!window.confirm("Add these tasks to your plan?\n\n" + preview)) return;
       const added = await autoScheduleStudyPlan();
       if (added.length > 0) {
         setTasks((prev) => [...prev, ...added].sort((a,b)=>a.scheduledDate.localeCompare(b.scheduledDate)));
@@ -225,6 +235,7 @@ export default function PlannerPage() {
         </div>
       </div>
 
+      {!mockMode && <Availability />}
       {error && (
         <div
           role="alert"
@@ -444,7 +455,7 @@ export default function PlannerPage() {
                         <div className="flex items-center gap-1.5">
                           {task.lectureId && (
                             <Button
-                              render={<Link href={task.taskType === "quiz" ? `/quizzes?lectureId=${task.lectureId}` : task.taskType === "flashcards" ? `/flashcards?lectureId=${task.lectureId}&due=1` : `/lectures/${task.lectureId}`} />}
+                              render={<Link href={task.taskType === "quiz" ? `/quizzes?lectureId=${task.lectureId}&taskId=${task.id}` : task.taskType === "flashcards" ? `/flashcards?lectureId=${task.lectureId}&due=1&taskId=${task.id}` : `/lectures/${task.lectureId}`} />}
                               nativeButton={false}
                               size="xs"
                               variant="outline"

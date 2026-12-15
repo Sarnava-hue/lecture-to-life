@@ -83,6 +83,9 @@ class QuizQuestion(Base):
         nullable=False,
         index=True,
     )
+    source_document_id: Mapped[int | None] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"), index=True)
+    source_revision: Mapped[int | None]
+    dispute: Mapped[str | None] = mapped_column(String(300))
     question_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     question_type: Mapped[str] = mapped_column(
         String(32),
@@ -122,6 +125,7 @@ class QuizAttempt(Base):
         nullable=False,
         index=True,
     )
+    counted: Mapped[bool] = mapped_column(default=True, server_default="true")
     answers: Mapped[dict[str, int]] = mapped_column(JSONVariant, nullable=False)
     correct_count: Mapped[int] = mapped_column(Integer, nullable=False)
     total_questions: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -159,5 +163,6 @@ class QuizRun(Base):
     mode: Mapped[str] = mapped_column(String(20))
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    snapshot: Mapped[list] = mapped_column(JSONVariant, default=list, server_default="[]")
     draft: Mapped[dict] = mapped_column(JSONVariant, default=dict)
     attempt_id: Mapped[int | None] = mapped_column(ForeignKey("quiz_attempts.id", ondelete="CASCADE"), unique=True)

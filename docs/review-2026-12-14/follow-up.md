@@ -1,0 +1,48 @@
+# Follow-up to the 91-item review
+
+The [first implementation report](implementation.md) records the baseline at `42c4361`. Use its [acceptance criteria](backlog.csv) alongside the evidence below. A passing automated check covers a particular scenario. It does not certify every environment or establish educational outcomes.
+
+## Start here
+
+1. Back up the database and original uploads together before upgrading an existing installation. Run `python -m alembic upgrade head` then `python -m alembic check` from `backend` using the project's Python environment. The new revision is `f20261215a03`. Restart API and worker together. Downgrading drops the new fields and tables.
+2. For a separate local test installation use the [Windows Docker walkthrough](../windows-docker.md). The [original course](../../examples/water-cycle/README.md) includes three lectures, syllabus, labeled diagram, an optional OCR transcript and expected results.
+3. For privacy, use local-only processing and review every passage before sharing. Anyone who has a live link can copy its contents.
+
+## Previously deferred features
+
+**LTL-088, course exams.** Select up to 20 owned ready lectures and enter up to 30 syllabus terms. The coverage view links exact matches to the source and identifies gaps. The builder draws fresh completion questions from matching passages, checks recent prompts, interleaves topics and saves a timed exam. Coverage reflects matching text. It cannot determine whether the lecture fully teaches an objective. A short source can yield fewer questions than requested. Mixed exams are hidden while any contributing source is archived. Permanent deletion of a source deletes its dependent exams, attempts and drafts.
+
+**LTL-091, sharing.** Sharing is opt-in per lecture. Select the summary and/or up to 12 passages, review the snapshot and choose 1, 7 or 30 days. The server checks the preview digest before creating the link. A random secret is in the URL fragment and sent in a POST body. The database stores a digest of the secret. The public reader receives only title, selected text, passage references and revision. Original files, account details, notes, chats, scores and other passages stay outside the response. The selected text itself can contain personal information. Revocation or archiving prevents another fetch. Existing downloads, browser history, screenshots and open copies may persist. Expired links are denied on read and expired records are cleaned up when the owner creates a new link. This exercise tests permission boundaries. It does not measure demand.
+
+## Study workflow changes
+
+| Items | Behavior and evidence |
+| --- | --- |
+| 1–5, 19, 32, 60, 85 | A legacy upgrade drill checks two owners and two original paths. A repeated upload key returns the accepted job for the same bytes. A changed transcript advances its revision. New notes, cards and questions retain source versions and show stale warnings. Old items without known versions remain unclassified. |
+| 6, 12, 22–24, 64, 84–85 | Runs snapshot the answer key. History links to saved feedback. Grading supports compatible metric units. A nonmatching written response can be self-reviewed. A disputed question can be corrected between runs. Affected earlier attempts remain readable and are excluded from automatic mastery. |
+| 8–9, 42, 65, 89 | Filter by named deck, pause and resume cards, switch shortcuts off and refresh due time. An open study page can queue ratings offline with consent. Event receipts handle redelivery. Version conflicts require review. Sign-out clears the queue. Standalone HTML downloads remain independent copies. |
+| 16–17, 35–40, 86 | Tutor chats support rename, archive, restore and deletion within a lecture. Hint and reveal actions and card creation support follow-up. Retrieval recognizes short scientific terms and checks vector model compatibility. Exact source links and supporting text still need reader verification. |
+| 43–50, 91 | API responses carry support IDs. Uploads reject oversized declared bodies early. Production checks reject placeholder database passwords, wildcard or insecure origins and disabled rate limits. Celery deployments use Redis budgets for study and authentication. Private export options and expiring passage links keep sharing explicit. |
+| 51–54, 79, 82–83 | CI includes the clean upgrade, populated upgrade, API drift and production-browser journey. The latter starts PostgreSQL, Redis, API and Celery on main and pull requests. The sample course doubles as an API fixture. |
+| 61–62 | An unsaved draft is scoped to the note and browser tab. Return to Edit to recover it. Note trash supports restore. Preview, clipboard, PDF and DOCX use the same ordered content blocks. The interface excludes personal notes, highlights and annotations by default. Text edited directly into the lecture sections stays in exports. |
+| 66–68, 72, 87 | The planner uses local weekdays, zero-minute days off and a pre-exam cutoff. Review a proposed plan before committing. A linked quiz submission or final card review closes the matching pending task. Progress reports paired before/after counts, waiting items and missing repeats separately. |
+| 73, 76 | Map positions are scoped to the session, lecture and revision. The outline offers transcript links for exact label matches. JSON export includes saved positions and source links. |
+| 87–90 | Delayed recall compares the first check with the first eligible repeat after 24 hours. Quiz pairs require distinct prompts on the same lecture topic. Visual and text-only label checks are separate, with a hashed item key and correctness stored instead of the typed response. |
+
+## Reproducible evidence
+
+- From `backend`, run `python -m pytest -q`. The [course tests](../../backend/tests/test_course_workflows.py) cover ownership, privacy, removal, duplicate reviews, changed grades, mixed exams, task capacity, thread lifecycle and timed follow-up. The SMTP test uses a loopback inbox.
+- From `frontend`, run `npm run typecheck`, `npm run lint`, `npm test` and `npm run build`. The [browser script](../../scripts/study-smoke.cjs) uses a disposable account. Run only on an isolated local installation. The [workflow](../../.github/workflows/study-journey.yml) supplies the tools.
+- With `DATABASE_URL` set to an empty disposable PostgreSQL database whose name ends in `_legacy_ci`, run `python ../scripts/verify_legacy.py` from `backend`. It refuses a populated database. The local PostgreSQL 18.6 run preserved both owners, paths, titles and text and found no schema drift.
+
+| Chunks | Exact top hits | Unrelated hits | p95 latency | Peak Python allocations during queries |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 20/20 | 0 | 8.0 ms | 350 KiB |
+| 1,000 | 20/20 | 0 | 11.2 ms | 235 KiB |
+| 10,000 | 20/20 | 0 | 36.1 ms | 233 KiB |
+
+The benchmark uses distinct synthetic identifiers and one absent term at each size, local lexical search, no cloud provider, and no competing students. It does not measure database memory, semantic retrieval quality or production capacity.
+
+## Limits of verification
+
+The original report remains the record for items outside this change set. In particular, a real classroom study, assistive technology and physical-device checks, cloud-model quality, provider deletion, real mail deliverability, converter isolation, multi-worker fault injection and production load remain unverified. Per-artifact merge, embedded PDF/slide masking and a full study history sync across devices remain outside the current implementation. A real deployment still needs operator decisions on credentials, backup retention, alerts and access. Do not interpret these synthetic results as a guarantee that all 91 acceptance criteria passed.

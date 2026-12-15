@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, useRef } from "react";
 import Link from "next/link";
 import { Network } from "lucide-react";
 import ReactFlow, {
@@ -11,20 +11,34 @@ import ReactFlow, {
   type Node,
 } from "reactflow";
 import "reactflow/dist/style.css";
-import type { ConceptEdgeData, ConceptNodeData } from "@/types/study";
+import { evidence, loadPositions, savePositions, type Positions } from "@/lib/map-layout";
+import type { ConceptEdgeData, ConceptNodeData, Lecture } from "@/types/study";
 
 export interface ConceptMapProps {
+  lecture?: Lecture;
   nodesData: ConceptNodeData[];
   edgesData: ConceptEdgeData[];
   heightClassName?: string;
 }
 
 export default function ConceptMap({
+  lecture,
   nodesData,
   edgesData,
   heightClassName = "h-[420px]",
 }: ConceptMapProps) {
-  const [positions, setPositions] = useState<Record<string,{x:number;y:number}>>({});
+  const [positions, setPositions] = useState<Positions>(() => loadPositions(lecture));
+  const latest = useRef(positions);
+  const [notice, setNotice] = useState("");
+  function move(next: Positions) {
+    latest.current = next;
+    setPositions(next);
+    if (!lecture) return;
+    try {
+      savePositions(lecture, next);
+      setNotice("Layout saved on this device until sign-out.");
+    } catch { setNotice("Browser storage unavailable. Keep this map open."); }
+  }
   const nodes: Node[] = useMemo(
     () =>
       nodesData.map((node) => {
@@ -118,7 +132,7 @@ export default function ConceptMap({
       <ReactFlow nodes={nodes} edges={edges} fitView nodesConnectable={false} deleteKeyCode={null}
         onNodesChange={changes => {
           const moved = changes.flatMap(change => change.type === "position" && change.position ? [[change.id, change.position]] : []);
-          if (moved.length) setPositions(prev => ({...prev, ...Object.fromEntries(moved)}));
+          if (moved.length) move({...latest.current, ...Object.fromEntries(moved)});
         }}>
         <Background gap={18} size={1} />
         <Controls />
@@ -131,12 +145,14 @@ export default function ConceptMap({
       </ReactFlow>
     </div>
     <div className="flex gap-4 text-sm my-2 print:hidden">
-      <button type="button" onClick={() => setPositions({})}>Reset layout</button>
+      <button type="button" onClick={() => move({})}>Reset layout</button>
       <button type="button" onClick={() => window.print()}>Print map</button>
     </div>
+    <p className="text-sm" role="status">{notice}</p>
     <details className="text-sm"><summary className="cursor-pointer">Read as an outline</summary>
       <ul className="space-y-2 p-3">{nodesData.map(node => <li key={node.id}>
-        <strong>{node.label}</strong>
+        <strong>{node.label}</strong>{" "}
+        {lecture && evidence(lecture,node) && <Link className="underline" href={evidence(lecture,node)!}>Find in transcript</Link>}
         {edgesData.filter(edge => edge.source === node.id).map(edge =>
           <div key={edge.id}>↳ {edge.label} {nodesData.find(n => n.id === edge.target)?.label}</div>)}
       </li>)}</ul>

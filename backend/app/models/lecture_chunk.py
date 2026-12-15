@@ -30,6 +30,7 @@ class LectureChunk(Base):
     label: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     reference: Mapped[str] = mapped_column(String(255), nullable=False, default="")
     text: Mapped[str] = mapped_column(Text, nullable=False)
+    embedding_model: Mapped[str | None] = mapped_column(String(150))
     embedding: Mapped[list[float] | None] = mapped_column(JSONVariant, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

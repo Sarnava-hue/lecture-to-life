@@ -23,6 +23,22 @@ export default function DiagramPractice({ lecture, src, onSaved }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
+  const [textOnly, setTextOnly] = useState(false);
+  const [feedback, setFeedback] = useState<Record<number, boolean>>({});
+  async function check(index: number, answer: string) {
+    setBusy(true);
+    setError("");
+    try {
+      const { data } = await apiClient.post<{correct: boolean}>(`/api/v1/recall/${lecture.id}`, {
+        index, prompt: masks[index].prompt, answer, kind: textOnly ? "text" : "diagram",
+      });
+      setFeedback(prev => ({ ...prev, [index]: data.correct }));
+      setRevealed(prev => [...prev, index]);
+    } catch (err) {
+      setError(extractApiErrorMessage(err).message);
+    } finally { setBusy(false); }
+  }
+
   async function save(next: DiagramMask[]) {
     setBusy(true);
     setError("");
@@ -31,6 +47,7 @@ export default function DiagramPractice({ lecture, src, onSaved }: {
         previous: masks, masks: next,
       });
       onSaved(data);
+      setFeedback({});
       setRevealed([]);
       setBox(null);
     } catch (err) {
@@ -42,7 +59,13 @@ export default function DiagramPractice({ lecture, src, onSaved }: {
 
   return (
     <section aria-label="Diagram practice" className="space-y-3 text-sm">
-      <div className="relative mx-auto w-fit max-w-full">
+      {!!masks.length && <div className="space-y-1">
+        <label><input type="checkbox" checked={textOnly} disabled={busy || !!box} onChange={e => {
+          setRevealed([]); setFeedback({}); setTextOnly(e.target.checked);
+        }}/> Practice without the picture</label>
+        <p>Check records a result in Progress. Reveal skips scoring. Try again tomorrow to measure recall.</p>
+      </div>}
+      <div hidden={textOnly} className="relative mx-auto w-fit max-w-full">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={src} alt={lecture.title} draggable={false} className="block max-h-[51vh] max-w-full rounded-lg" />
         {masks.map((mask, i) => !revealed.includes(i) && (
@@ -69,13 +92,21 @@ export default function DiagramPractice({ lecture, src, onSaved }: {
         const open = revealed.includes(i);
         return <div key={i} className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-2">
           <p className="min-w-0 flex-1 break-words">{i + 1}. {mask.prompt}
-            {open && <strong className="block" role="status">{mask.answer}</strong>}
+            {open && <strong className="block" role="status">{feedback[i] === undefined ? "" : feedback[i] ? "Correct. " : "Expected answer — "}{mask.answer}</strong>}
           </p>
-          <Button type="button" size="sm" aria-expanded={open} onClick={() =>
-            setRevealed(open ? revealed.filter(index => index !== i) : [...revealed, i])
-          }>{open ? "Hide" : "Reveal"} {i + 1}</Button>
+          {!open && <form className="flex max-w-full gap-1" key={String(textOnly)} onSubmit={event => {
+            event.preventDefault();
+            void check(i, String(new FormData(event.currentTarget).get("answer")));
+          }}>
+            <Input name="answer" aria-label={`Your answer for label ${i+1}`} required maxLength={300} autoComplete="off" />
+            <Button disabled={busy} size="sm" type="submit">Check {i+1}</Button>
+          </form>}
+          <Button type="button" size="sm" disabled={busy} aria-expanded={open} onClick={() => {
+            setFeedback(prev => Object.fromEntries(Object.entries(prev).filter(([key]) => Number(key)!==i)));
+            setRevealed(open ? revealed.filter(index => index !== i) : [...revealed, i]);
+          }}>{open ? "Hide" : "Reveal"} {i + 1}</Button>
           <Button type="button" size="sm" variant="outline" disabled={busy || !!box} onClick={() => {
-            if (window.confirm("Remove this practice label?")) void save(masks.filter((_, index) => index !== i));
+            if (window.confirm("Remove this practice label?")) { setTextOnly(false); void save(masks.filter((_, index) => index !== i)); }
           }}>Remove {i + 1}</Button>
         </div>;
       })}
@@ -105,7 +136,7 @@ export default function DiagramPractice({ lecture, src, onSaved }: {
           </div>
         </form>
       ) : (
-        <Button type="button" variant="outline" disabled={busy || masks.length >= 50}
+        <Button type="button" variant="outline" disabled={textOnly || busy || masks.length >= 50}
           onClick={() => setBox(initial)}>Add practice label</Button>
       )}
     </section>

@@ -1,5 +1,7 @@
 # Lecture to Life implementation report
 
+> This is the historical report for `42c4361`. See the [follow-up report](follow-up.md) for the next migration, course exams, private sharing, safety checks and remaining limitations.
+
 15 December 2026 • local working tree • baseline `e4af00e`
 
 The [original review](index.html) and [acceptance criteria](backlog.csv) describe the baseline. This report tracks the implementation separately. **16 items have their main fix in place, 73 have partial implementations and 2 are deferred.** “Fixed” means the main failure was addressed in code. It does not certify every device, provider, concurrency case or pilot. The table identifies the remaining work per item.

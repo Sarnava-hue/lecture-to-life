@@ -18,6 +18,7 @@ import {
   Upload,
 } from "lucide-react";
 import LectureDetailTabs from "@/components/lectures/LectureDetailTabs";
+import SharePanel from "@/components/lectures/SharePanel";
 import MaterialPreviewDialog from "@/components/lectures/MaterialPreviewDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -394,6 +395,7 @@ export default function LectureDetailPage() {
 
       <LectureDetailTabs key={`${lecture.id}-${lecture.latestJob?.id}-${lecture.status}`} lecture={lecture} flashcards={lectureFlashcards} />
 
+      {!mockMode && lecture.status === "ready" && <SharePanel key={lecture.latestJob?.id ?? lecture.id} lecture={lecture} />}
       <MaterialPreviewDialog
         lecture={previewOpen ? lecture : null}
         onClose={() => setPreviewOpen(false)}

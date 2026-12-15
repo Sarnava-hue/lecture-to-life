@@ -31,6 +31,9 @@ class Flashcard(Base):
         nullable=False,
         index=True,
     )
+    deck: Mapped[str] = mapped_column(String(100), default="General", server_default="General")
+    suspended: Mapped[bool] = mapped_column(default=False, server_default="false")
+    source_revision: Mapped[int | None]
     front: Mapped[str] = mapped_column(Text, nullable=False)
     back: Mapped[str] = mapped_column(Text, nullable=False)
     hint: Mapped[str | None] = mapped_column(Text, nullable=True)

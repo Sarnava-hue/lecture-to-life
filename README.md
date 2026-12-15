@@ -1,5 +1,7 @@
 # Lecture-to-Life
 
+Start with the [Windows Docker walkthrough](docs/windows-docker.md), try the [sample course](examples/water-cycle/README.md), or read the [follow-up report and migration notes](docs/review-2026-12-14/follow-up.md).
+
 Lecture-to-Life is an AI-powered learning companion that transforms lecture documents, slides, images, and audio/video recordings into structured study material: summaries, key takeaways, interactive concept maps, spaced-repetition flashcards, quizzes, a citation-backed RAG AI tutor, and learning progress analytics.
 
 ## Features Implemented

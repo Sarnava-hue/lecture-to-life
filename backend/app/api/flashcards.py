@@ -10,6 +10,7 @@ from app.core.rate_limit import enforce_study_budget
 from app.db.dependencies import get_db
 from app.models.document import Document
 from app.models.flashcard import Flashcard
+from app.models.practice import ReviewReceipt
 from app.models.tutor import StudyActivityLog
 from app.models.user import User
 from app.schemas.document import format_uploaded_at
@@ -23,6 +24,7 @@ from app.schemas.study import (
 )
 from app.services.analytics_service import is_flashcard_due
 from app.services.gemini_service import generate_custom_flashcards
+from app.services.planned_practice import finish_practice
 from app.services.spaced_repetition import compute_sm2_schedule
 
 router = APIRouter(
@@ -37,7 +39,9 @@ def _to_flashcard_response(card: Flashcard, doc: Document) -> FlashcardResponse:
     )
     now = datetime.now(timezone.utc)
     return FlashcardResponse(
-        id=str(card.id),
+        id=str(card.id), updatedAt=format_uploaded_at(card.updated_at),
+        deck=card.deck, suspended=card.suspended,
+        outdated=card.source_revision is not None and card.source_revision != doc.source_revision,
         lectureId=str(card.document_id),
         lectureTitle=doc.title or doc.filename,
         subject=doc.subject or "General",
@@ -78,7 +82,7 @@ def _get_owned_lecture_or_404(
 
     doc = db.scalar(
         select(Document).where(
-            Document.id == doc_id,
+            Document.id == doc_id, Document.is_archived.is_(False),
             Document.user_id == user_id,
         )
     )
@@ -106,7 +110,7 @@ def list_flashcards(
     stmt = (
         select(Flashcard, Document)
         .join(Document, Flashcard.document_id == Document.id)
-        .options(load_only(Document.id, Document.subject, Document.title, Document.filename))
+        .options(load_only(Document.source_revision, Document.id, Document.subject, Document.title, Document.filename))
         .where(Flashcard.user_id == current_user.id, Document.is_archived.is_(False))
     )
     if lecture_id is not None:
@@ -141,6 +145,7 @@ def create_flashcard(
     card = Flashcard(
         user_id=current_user.id,
         document_id=doc.id,
+        source_revision=doc.source_revision, deck=payload.deck.strip() or "General",
         front=payload.front.strip(),
         back=payload.back.strip(),
         hint=payload.hint.strip() if payload.hint else None,
@@ -189,6 +194,7 @@ def generate_flashcards_for_lecture(
         card = Flashcard(
             user_id=current_user.id,
             document_id=doc.id,
+            source_revision=doc.source_revision, deck=payload.deck.strip() or "General",
             front=item["front"],
             back=item["back"],
             hint=item["hint"],
@@ -230,6 +236,12 @@ def update_flashcard(
         )
 
     card, doc = row
+    if payload.deck is not None:
+        card.deck = payload.deck.strip() or "General"
+    if payload.suspended is not None:
+        card.suspended = payload.suspended
+    if payload.front is not None or payload.back is not None:
+        card.source_revision = doc.source_revision
     if payload.front is not None:
         card.front = payload.front.strip()
     if payload.back is not None:
@@ -280,6 +292,18 @@ def review_flashcard(
         )
 
     card, doc = row
+    if payload.event_id:
+        receipt = db.scalar(select(ReviewReceipt).where(
+            ReviewReceipt.user_id == current_user.id, ReviewReceipt.event_id == payload.event_id))
+        if receipt:
+            if receipt.card_id != card.id:
+                raise HTTPException(409, "Review already used on a different card.")
+            return _to_flashcard_response(card, doc)
+        db.add(ReviewReceipt(event_id=payload.event_id, user_id=current_user.id, card_id=card.id))
+    if card.suspended or doc.is_archived:
+        raise HTTPException(409, "Resume this card before reviewing it.")
+    if payload.expected_update and payload.expected_update != format_uploaded_at(card.updated_at):
+        raise HTTPException(409, "This card changed. Review the current version before syncing.")
     schedule = compute_sm2_schedule(
         rating=payload.rating,
         current_ease_factor=card.ease_factor,
@@ -293,6 +317,7 @@ def review_flashcard(
     card.repetitions = schedule.repetitions
     card.next_review_at = schedule.next_review_at
     card.next_review_label = schedule.next_review_label
+    finish_practice(db, payload.task_id, current_user.id, doc.id, "flashcards")
     card.is_known = payload.rating in {"good", "easy"}
 
     db.add(

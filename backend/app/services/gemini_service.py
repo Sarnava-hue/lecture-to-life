@@ -2,6 +2,7 @@ import logging
 import math
 import re
 import time
+import unicodedata
 from pathlib import Path
 from typing import Any, Literal
 
@@ -309,13 +310,25 @@ def source_context(segments: list[dict], text: str, topic: str = "", budget: int
     return "\n\n".join(excerpts)
 
 
+def _terms(text: str) -> list[str]:
+    # A Unicode combining vowel belongs to the same word as the consonant.
+    return "".join(ch if ch.isalnum() or unicodedata.category(ch).startswith("M") else " "
+                   for ch in text).split()
+
+
 def _cloze(sentence: str, corpus: str, offset: int) -> tuple[str, list[str]] | None:
-    words = re.findall(r"[^\W_]+", sentence)
+    words = _terms(sentence)
     candidates = sorted(dict.fromkeys(words), key=len, reverse=True)
     if not candidates:
         return None
-    key = candidates[offset % min(4, len(candidates))]
-    alternatives = sorted(dict.fromkeys(re.findall(r"[^\W_]+", corpus)), key=lambda w: abs(len(w) - len(key)))
+    meaningful = [word for word in candidates if len(word) >= 4 and not word.isdecimal()]
+    choices = meaningful or candidates
+    key = choices[offset % min(4, len(choices))]
+    visible = {word.casefold() for word in words}
+    # Prefer terms of similar length from other passages over words visible in the prompt.
+    alternatives = sorted(dict.fromkeys(_terms(corpus) + words),
+                          key=lambda word: (word.casefold() in visible, len(word) < 4,
+                                            abs(len(word) - len(key))))
     options = [key]
     for word in alternatives:
         if word.casefold() not in {x.casefold() for x in options}:
@@ -324,7 +337,8 @@ def _cloze(sentence: str, corpus: str, offset: int) -> tuple[str, list[str]] | N
             break
     if len(options) < 2:
         return None
-    return re.sub(rf"\b{re.escape(key)}\b", "_____", sentence), options
+    stem = re.sub(rf"(?<!\w){re.escape(key)}(?!\w)", "_____", sentence, flags=re.IGNORECASE)
+    return (stem, options) if "_____" in stem else None
 
 
 def _build_extractive_fallback_bundle(
@@ -1250,6 +1264,7 @@ def generate_custom_quiz(
     if not pool and extracted_text.strip():
         pool = [{"label": title, "reference": "Overview", "text": extracted_text[:600]}]
 
+    pool = sample_sections(pool, question_count) if pool else []
     questions: list[dict[str, Any]] = []
     for idx in range(question_count):
         if not pool:
@@ -1265,6 +1280,8 @@ def generate_custom_quiz(
             if len(s.strip()) > 15
         ]
         sentence = (sentences[(idx // len(pool)) % len(sentences)] if sentences else seg_text[:180]).rstrip(".")
+        if not sentence.strip():
+            continue
         q_topic = (topic or label or subject)[:150]
 
         if qtype == "true_false":
@@ -1283,9 +1300,11 @@ def generate_custom_quiz(
                 }
             )
         elif qtype == "fill_blank":
-            words = [w.strip(".,;:()") for w in sentence.split() if len(w.strip(".,;:()")) >= 5]
-            target_word = words[min(2, len(words) - 1)] if words else sentence.split()[0]
-            blanked = sentence.replace(target_word, "_____", 1)
+            exercise = _cloze(sentence, extracted_text[:12000], idx // len(pool))
+            if not exercise:
+                continue
+            blanked, options = exercise
+            target_word = options[0]
             questions.append(
                 {
                     "question_type": "fill_blank",

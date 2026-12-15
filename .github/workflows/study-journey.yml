@@ -1,5 +1,9 @@
 name: Browser study journey
-on: [pull_request, workflow_dispatch]
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    branches: [main]
 jobs:
   study:
     runs-on: ubuntu-latest

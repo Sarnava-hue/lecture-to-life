@@ -8,6 +8,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.api.auth import router as auth_router
+from app.api.course_exam import router as exam_router
 from app.api.dashboard import router as dashboard_router
 from app.api.flashcards import router as flashcards_router
 from app.api.lectures import router as lectures_router
@@ -16,8 +17,11 @@ from app.api.organization import router as organization_router
 from app.api.planner import router as planner_router
 from app.api.progress import router as progress_router
 from app.api.quizzes import router as quizzes_router
+from app.api.recall import router as recall_router
+from app.api.shares import router as shares_router
 from app.api.tutor import router as tutor_router
 from app.core.config import settings
+from app.core.request_context import RequestContext
 from app.db.dependencies import get_db
 
 logging.basicConfig(
@@ -31,6 +35,7 @@ app = FastAPI(
     version="0.3.0",
 )
 
+app.add_middleware(RequestContext)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
@@ -38,6 +43,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
     expose_headers=[
+        "X-Request-ID",
         "Content-Disposition",
         "X-Duplicate-Lecture-Id",
         "X-Duplicate-Lecture-Title",
@@ -45,6 +51,9 @@ app.add_middleware(
 )
 
 app.include_router(auth_router)
+app.include_router(recall_router)
+app.include_router(shares_router)
+app.include_router(exam_router)
 app.include_router(dashboard_router)
 app.include_router(organization_router)
 app.include_router(lectures_router)

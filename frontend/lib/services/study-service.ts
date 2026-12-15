@@ -425,6 +425,7 @@ export async function uploadLecture(
   if (metadata.tags && metadata.tags.length > 0) {
     formData.append("tags", JSON.stringify(metadata.tags));
   }
+  if (metadata.uploadKey) formData.append("upload_key",metadata.uploadKey);
   if (metadata.allowDuplicate) {
     formData.append("allow_duplicate", "true");
   }
@@ -1119,7 +1120,8 @@ export async function deleteStudyNote(noteId: string): Promise<void> {
 export async function downloadStudyNoteExport(
   noteId: string,
   format: "pdf" | "docx",
-  filenameBase: string
+  filenameBase: string,
+  includePersonal = true
 ): Promise<void> {
   if (isMockModeEnabled()) {
     return;
@@ -1127,7 +1129,7 @@ export async function downloadStudyNoteExport(
   const response = await apiClient.get<Blob>(
     `${API_PREFIX}/notes/${noteId}/export`,
     {
-      params: { format },
+      params: { format, include_personal: includePersonal },
       responseType: "blob",
     }
   );
@@ -1283,12 +1285,12 @@ export async function createPlannerTask(
   return response.data;
 }
 
-export async function autoScheduleStudyPlan(): Promise<StudyPlanTask[]> {
+export async function autoScheduleStudyPlan(preview = false): Promise<StudyPlanTask[]> {
   if (isMockModeEnabled()) {
     return [];
   }
   const response = await apiClient.post<StudyPlanTask[]>(
-    `${API_PREFIX}/planner/auto-schedule`
+    `${API_PREFIX}/planner/auto-schedule`, null, { params: { preview } }
   );
   return response.data;
 }

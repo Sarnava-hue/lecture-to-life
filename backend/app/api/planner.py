@@ -157,6 +157,27 @@ def create_planner_task(
     return _task_to_response(task)
 
 
+class Availability(BaseModel):
+    minutes: list[Annotated[int, Field(ge=0, le=480)]] | None = Field(default=None, min_length=7, max_length=7)
+    examDate: date | None = None
+
+
+@router.get("/availability")
+def availability(current_user: Annotated[User, Depends(get_current_user)]):
+    week = current_user.week_minutes
+    return {"minutes": list(map(int, week.split(","))) if week else [current_user.daily_study_minutes_goal] * 7,
+            "examDate": current_user.exam_date, "custom": bool(week), "timezone": current_user.timezone_name}
+
+
+@router.put("/availability")
+def set_availability(payload: Availability, current_user: Annotated[User, Depends(get_current_user)],
+                     db: Annotated[Session, Depends(get_db)]):
+    current_user.week_minutes = ",".join(map(str, payload.minutes)) if payload.minutes else None
+    current_user.exam_date = payload.examDate.isoformat() if payload.examDate else None
+    db.commit()
+    return availability(current_user)
+
+
 @router.post(
     "/auto-schedule",
     response_model=list[StudyPlanTaskResponse],
@@ -165,9 +186,10 @@ def create_planner_task(
 def auto_schedule_study_plan(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
+    preview: bool = False,
 ):
     """Auto-generate study tasks for weak areas, due flashcards, and pending revisions."""
-    db.execute(select(User.id).where(User.id == current_user.id).with_for_update())
+    db.refresh(current_user, with_for_update=True)
     analytics = compute_user_analytics(db, current_user)
     today = datetime.now(ZoneInfo(current_user.timezone_name)).date()
 
@@ -176,7 +198,10 @@ def auto_schedule_study_plan(
     )).all()
     existing_pending_titles = {(t.document_id, t.title) for t in tasks if t.status == "pending"}
     created: list[StudyPlanTask] = []
-    capacity = {today + timedelta(days=i): current_user.daily_study_minutes_goal for i in range(7)}
+    minutes = availability(current_user)["minutes"]
+    deadline = date.fromisoformat(current_user.exam_date) if current_user.exam_date else None
+    week = [today + timedelta(days=i) for i in range(7)]
+    capacity = {day: minutes[day.weekday()] for day in week if deadline is None or day < deadline}
     for task in tasks:
         if task.scheduled_date in capacity:
             capacity[task.scheduled_date] -= task.duration_minutes
@@ -192,7 +217,11 @@ def auto_schedule_study_plan(
         task.duration_minutes = min(capacity[day], task.duration_minutes)
         capacity[day] -= task.duration_minutes
         task.scheduled_date = day
-        db.add(task)
+        if preview:
+            task.id = -(len(created)+1)
+            task.created_at = datetime.now(timezone.utc)
+        else:
+            db.add(task)
         created.append(task)
         existing_pending_titles.add(key)
 
@@ -232,6 +261,8 @@ def auto_schedule_study_plan(
         )
         schedule(task)
 
+    if preview:
+        return [_task_to_response(t) for t in created]
     db.commit()
     for task in created:
         db.refresh(task)

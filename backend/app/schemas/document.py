@@ -121,6 +121,7 @@ class LectureResponse(BaseModel):
         default_factory=dict, alias="summaryVariants"
     )
     key_takeaways: list[str] = Field(alias="keyTakeaways")
+    source_revision: int = Field(default=0, alias="sourceRevision")
     has_transcript_override: bool = Field(default=False, alias="hasTranscriptOverride")
     diagram_masks: list[DiagramMask] = Field(default_factory=list, alias="diagramMasks")
     segments: list[LectureSegmentSchema]
@@ -267,6 +268,7 @@ def document_to_lecture_response(
         summary=(document.summary or "")[:240] if compact else document.summary or "",
         summaryVariants={} if compact else dict(getattr(document, "summary_variants", None) or {}),
         keyTakeaways=[] if compact else list(document.key_takeaways or []),
+        sourceRevision=document.source_revision or 0,
         hasTranscriptOverride=False if compact else bool(document.transcript_override),
         diagramMasks=[] if compact else document.diagram_masks or [],
         segments=[] if compact else [

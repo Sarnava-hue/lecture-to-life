@@ -34,7 +34,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { extractApiErrorMessage } from "@/lib/api-client";
+import { apiClient, extractApiErrorMessage, isMockModeEnabled, workspaceKey } from "@/lib/api-client";
 import {
   deleteStudyNote,
   downloadStudyNoteExport,
@@ -203,7 +203,65 @@ export default function NotesPage() {
     }
   }
 
+  const [trash, setTrash] = useState<{id:string; title:string}[]>([]);
+  const [includePersonal, setIncludePersonal] = useState(false);
+  const [preview, setPreview] = useState<{id:string; version:string; personal:boolean; text:string}>();
+  const [draftProblem, setDraftProblem] = useState(false);
+  useEffect(() => {
+    if (!editingId || !activeNote) return;
+    try {
+      sessionStorage.setItem(workspaceKey("draft-" + editingId), JSON.stringify({
+        version: activeNote.updatedAt, draftTitle, draftSummary, draftCustomMarkdown,
+        draftSections, draftFormulas, draftDefinitions,
+      }));
+    } catch { queueMicrotask(() => setDraftProblem(true)); }
+  }, [editingId, activeNote, draftTitle, draftSummary, draftCustomMarkdown, draftSections, draftFormulas, draftDefinitions]);
+
+  function finishEdit() {
+    try { sessionStorage.removeItem(workspaceKey("draft-" + editingId)); } catch { /* Storage disabled */ }
+    setEditingId(null);
+  }
+
+  async function readTrash() {
+    try { setTrash((await apiClient.get("/api/v1/notes/trash/list")).data); }
+    catch (err) { setError(extractApiErrorMessage(err).message); }
+  }
+
+  async function restoreNote(id: string) {
+    try {
+      const {data} = await apiClient.post<StudyNote>("/api/v1/notes/" + id + "/restore");
+      setNotes(items => [data, ...items.filter(n => n.id !== id)]);
+      setTrash(items => items.filter(n => n.id !== id));
+      setQuery("");
+      setSelectedId(id);
+      setError("");
+    } catch (err) { setError(extractApiErrorMessage(err).message); }
+  }
+
+  async function exportedText(note: StudyNote) {
+    const {data} = await apiClient.get<{text:string}>(`/api/v1/notes/${note.id}/markdown`, {
+      params: {include_personal: includePersonal},
+    });
+    return data.text;
+  }
+
   function startEditing(note: StudyNote) {
+    setDraftProblem(false);
+    try {
+      const draft = JSON.parse(sessionStorage.getItem(workspaceKey("draft-" + note.id)) || "null");
+      if (draft && window.confirm(draft.version === note.updatedAt
+        ? "Restore your unsaved draft from this tab?"
+        : "The saved note changed after this draft. Open the older draft for review? Saving will replace the latest text.")) {
+        setDraftSections(draft.draftSections);
+        setDraftFormulas(draft.draftFormulas);
+        setDraftDefinitions(draft.draftDefinitions);
+        setDraftTitle(draft.draftTitle);
+        setDraftSummary(draft.draftSummary);
+        setDraftCustomMarkdown(draft.draftCustomMarkdown);
+        setEditingId(note.id);
+        return;
+      }
+    } catch { setDraftProblem(true); }
     setSaveNotice("");
     setDraftSections(note.sections);
     setDraftFormulas(note.formulas);
@@ -256,7 +314,7 @@ export default function NotesPage() {
       setNotes((prev) =>
         prev.map((item) => (item.id === updated.id ? updated : item))
       );
-      setEditingId(null);
+      finishEdit();
     } catch (err) {
       setError(extractApiErrorMessage(err).message);
     } finally {
@@ -361,12 +419,13 @@ export default function NotesPage() {
   }
 
   async function handleDeleteNote(note: StudyNote) {
-    if (editing || !window.confirm(`Delete “${note.title}” and its annotations?`)) return;
+    if (editing || !window.confirm(`Move “${note.title}” and its annotations to note trash?`)) return;
     setError("");
     const prev = notes;
     setNotes((list) => list.filter((n) => n.id !== note.id));
     try {
       await deleteStudyNote(note.id);
+      if (!isMockModeEnabled()) await readTrash();
     } catch (err) {
       setNotes(prev);
       setError(extractApiErrorMessage(err).message);
@@ -378,7 +437,7 @@ export default function NotesPage() {
     setError("");
     try {
       const slug = note.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 50);
-      await downloadStudyNoteExport(note.id, format, slug || "study-notes");
+      await downloadStudyNoteExport(note.id, format, slug || "study-notes", includePersonal);
     } catch (err) {
       setError(extractApiErrorMessage(err).message);
     } finally {
@@ -417,7 +476,7 @@ export default function NotesPage() {
     ].join("\n");
 
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(isMockModeEnabled() ? text : await exportedText(note));
       setCopiedId(note.id);
       setTimeout(() => setCopiedId(null), 2000);
     } catch {
@@ -445,6 +504,17 @@ export default function NotesPage() {
         </Button>
       </div>
 
+      {!isMockModeEnabled() && <details className="rounded-lg border p-3" onToggle={event => {
+        if (event.currentTarget.open) void readTrash();
+      }}>
+        <summary className="cursor-pointer font-medium">Note trash</summary>
+        <p className="text-sm">Restore an archived lecture first. Permanently deleting the lecture removes its notes.</p>
+        {!trash.length && <p>No notes to restore.</p>}
+        {trash.map(item => <div key={item.id} className="flex items-center justify-between gap-2 py-2">
+          <span className="break-words">{item.title}</span>
+          <Button size="sm" disabled={editing} onClick={()=>void restoreNote(item.id)}>Restore</Button>
+        </div>)}
+      </details>}
       {lectures.length > 0 && (
         <Card className="rounded-2xl py-4 shadow-sm">
           <CardContent className="flex flex-col gap-3 px-5 lg:flex-row lg:items-center lg:justify-between">
@@ -633,6 +703,7 @@ export default function NotesPage() {
                         {activeNote.explanationLevel}
                       </Badge>
                     </div>
+                    {activeNote.outdated && <p role="status">These notes use an earlier transcript. <Link className="underline" href={`/lectures/${activeNote.lectureId}?tab=transcript`}>Compare the current lecture</Link></p>}
                     <CardTitle className="text-2xl font-bold">
                       {activeNote.title}
                     </CardTitle>
@@ -641,6 +712,18 @@ export default function NotesPage() {
                     </CardDescription>
                   </div>
 
+                  {editing && <p className="text-sm">{draftProblem ? "Draft recovery unavailable in this tab." : "Draft saved in this tab until you cancel, save or sign out."}</p>}
+                  {!editing && !isMockModeEnabled() && <div className="space-y-2 text-sm">
+                    <label className="block"><input type="checkbox" checked={includePersonal} onChange={event=> {
+                      setIncludePersonal(event.target.checked); setPreview(undefined);
+                    }} /> Include personal notes, annotations and highlights in copies and exports</label>
+                    <Button size="sm" variant="outline" onClick={() => void exportedText(activeNote).then(text =>
+                      setPreview({id:activeNote.id,version:activeNote.updatedAt,personal:includePersonal,text})
+                    ).catch(err=>setError(extractApiErrorMessage(err).message))}>Preview saved text</Button>
+                    {preview?.id === activeNote.id && preview.version === activeNote.updatedAt && preview.personal === includePersonal &&
+                      <div><Button variant="ghost" size="sm" onClick={()=>setPreview(undefined)}>Close preview</Button>
+                        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words">{preview.text}</pre></div>}
+                  </div>}
                   <div className="flex flex-wrap gap-2">
                     <Button
                       type="button"
@@ -648,7 +731,7 @@ export default function NotesPage() {
                       size="sm"
                       disabled={savingEdits}
                       onClick={() =>
-                        editing ? setEditingId(null) : startEditing(activeNote)
+                        editing ? finishEdit() : startEditing(activeNote)
                       }
                     >
                       <Edit3 size={14} />
@@ -777,7 +860,7 @@ export default function NotesPage() {
                           type="button"
                           variant="outline"
                           size="sm"
-                          onClick={() => setEditingId(null)}
+                          onClick={finishEdit}
                         >
                           Cancel
                         </Button>

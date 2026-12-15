@@ -26,6 +26,8 @@ class StudyNote(Base):
         nullable=False,
         index=True,
     )
+    trashed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    source_revision: Mapped[int | None]
     title: Mapped[str] = mapped_column(
         String(255),
         nullable=False,

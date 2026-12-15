@@ -26,6 +26,8 @@ class TutorMessage(Base):
         nullable=True,
         index=True,
     )
+    thread_title: Mapped[str | None] = mapped_column(String(100))
+    archived: Mapped[bool] = mapped_column(default=False, server_default="false")
     thread_id: Mapped[str] = mapped_column(String(64), default="default", server_default="default", index=True)
     role: Mapped[str] = mapped_column(String(20), nullable=False)
     mode: Mapped[str] = mapped_column(

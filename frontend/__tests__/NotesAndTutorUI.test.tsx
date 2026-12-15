@@ -112,12 +112,13 @@ describe("Notes Studio and AI Tutor mode UI", () => {
       expect(exportSpy).toHaveBeenCalledWith(
         "100",
         "pdf",
-        "convex-optimization-study-notes"
+        "convex-optimization-study-notes", false
       );
     });
   });
 
   it("sends selected grounding mode and response style from TutorWorkspace", async () => {
+    vi.spyOn(apiClientModule.apiClient, "get").mockResolvedValue({data: []});
     vi.spyOn(apiClientModule, "isMockModeEnabled").mockReturnValue(false);
     vi.spyOn(studyService, "fetchLectures").mockResolvedValue([]);
     vi.spyOn(studyService, "fetchThreads").mockResolvedValue([]);

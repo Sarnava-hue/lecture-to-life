@@ -99,6 +99,7 @@ export interface StudyNoteAnnotation {
 }
 
 export interface StudyNote {
+  outdated?: boolean;
   id: string;
   lectureId: string;
   lectureTitle: string;
@@ -187,6 +188,7 @@ export interface DiagramMask {
 }
 
 export interface Lecture {
+  sourceRevision?: number;
   hasTranscriptOverride?: boolean;
   diagramMasks?: DiagramMask[];
   id: string;
@@ -231,6 +233,10 @@ export interface LecturePreview {
 export type FlashcardMastery = "new" | "learning" | "mastered";
 
 export interface Flashcard {
+  outdated?: boolean;
+  suspended?: boolean;
+  updatedAt?: string;
+  deck?: string;
   id: string;
   lectureId: string;
   lectureTitle: string;
@@ -263,6 +269,9 @@ export type QuizQuestionType =
   | "numerical";
 
 export interface QuizQuestion {
+  sourceDocumentId?: string;
+  sourceRevision?: number;
+  disputed?: boolean;
   id: string;
   questionType?: QuizQuestionType;
   topic?: string;

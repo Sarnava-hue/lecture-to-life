@@ -347,6 +347,7 @@ export default function LectureUploader() {
           folderId: folderId || null,
           tags: parsedTags,
           allowDuplicate,
+          uploadKey: item.localId,
         },
         {
           signal: controller.signal,

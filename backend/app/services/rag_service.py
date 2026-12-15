@@ -8,6 +8,7 @@ from typing import Any, Literal
 from sqlalchemy import case, select, text
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.models.document import Document
 from app.models.lecture_chunk import LectureChunk
 from app.services.gemini_service import (
@@ -51,7 +52,7 @@ def _words(value: str) -> list[str]:
         char if char.isalnum() or unicodedata.category(char).startswith("M") else " "
         for char in value.lower()
     )
-    return [word for word in normalized.split() if len(word) >= 2 and word not in _STOPWORDS]
+    return [word for word in normalized.split() if (len(word) >= 2 or word in "πθαβγλμωσδ") and word not in _STOPWORDS]
 
 
 def _tokenize(text_value: str) -> set[str]:
@@ -108,6 +109,7 @@ def _query_pgvector_similarities(
                     FROM lecture_chunks c JOIN documents d ON d.id = c.document_id
                     WHERE c.user_id = :user_id AND d.user_id = :user_id
                       AND d.status = 'ready' AND NOT d.is_archived
+                      AND c.embedding_model = :model
                       AND CASE WHEN jsonb_typeof(c.embedding::jsonb) = 'array'
                                THEN jsonb_array_length(c.embedding::jsonb) ELSE 0 END = :dimensions
                       AND (:doc_id IS NULL OR c.document_id = :doc_id)
@@ -118,6 +120,7 @@ def _query_pgvector_similarities(
                 {
                     "qvec": vec_literal,
                     "dimensions": len(query_embedding),
+                    "model": settings.GEMINI_EMBEDDING_MODEL,
                     "user_id": user_id,
                     "doc_id": document_id,
                     "lim": limit,
@@ -151,7 +154,10 @@ def retrieve_relevant_chunks(
     ordered_query_words = _words(question)
     query_bigrams = _bigrams(ordered_query_words)
 
-    overview = not query_tokens and bool(re.search(r"overview|summari[sz]e|summary|main points|key (?:ideas|concepts)|lecture", question, re.I))
+    overview = bool(re.search(r"overview|summari[sz]e|summary|main points|key (?:ideas|concepts)", question, re.I))
+    if overview:
+        query_tokens -= {"summarize", "summarise", "course", "lectures", "give", "explain"}
+        overview = not query_tokens
     if not query_tokens and not overview:
         return []
     # Bound the result set before transferring text and embeddings.
@@ -196,7 +202,7 @@ def retrieve_relevant_chunks(
 
         if chunk.id in pgvec_sims:
             semantic = pgvec_sims[chunk.id]
-        elif query_embedding and chunk.embedding:
+        elif query_embedding and chunk.embedding and chunk.embedding_model in (None, settings.GEMINI_EMBEDDING_MODEL):
             semantic = max(0.0, cosine_similarity(query_embedding, chunk.embedding))
         else:
             semantic = 0.0
@@ -215,7 +221,7 @@ def retrieve_relevant_chunks(
 
     # When querying specifically with substantive keywords and nothing overlaps either lexically or
     # semantically, return [] so lecture-mode tutor honestly states the material doesn't cover it.
-    if query_tokens and selected:
+    if query_tokens and selected and not overview:
         top_score, top_sem, top_lex, _c, _t = selected[0]
         if top_lex == 0.0 and top_sem <= 0.15 and top_score < 0.08:
             return []

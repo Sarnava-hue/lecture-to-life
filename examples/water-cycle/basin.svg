@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="600" viewBox="0 0 960 600" role="img" aria-labelledby="title desc">
+<title id="title">Where does rain go?</title>
+<desc id="desc">Water rises from a lake, forms clouds and falls on a hill. Some flows back over the surface and some sinks into the soil and returns underground.</desc>
+<defs>
+  <marker id="tip" orient="auto" markerWidth="6" markerHeight="6" refX="5" refY="3"><path d="M0 0L6 3L0 6Z" fill="#005481"/></marker>
+</defs>
+<rect width="960" height="600" fill="#e3f6ff"/>
+<circle cx="110" cy="128" r="54" fill="#ffc141"/>
+<path fill="#fff" d="M318 145C225 117 310 35 375 70C395 -12 548 5 560 61C646 7 797 85 719 145Z"/>
+<path fill="#6dcee6" d="M0 396H960V600H0Z"/>
+<path fill="#cb9d63" stroke="#588544" stroke-width="19" d="M115 615L420 402L960 220V650Z"/>
+<path fill="#569fb1" d="M280 600L474 504L960 468V600Z"/>
+<g stroke="#005481" stroke-width="5" stroke-linecap="round" fill="none" marker-end="url(#tip)">
+<path d="M189 366Q135 243 312 168"/><path d="M372 103H631"/>
+<path d="M651 159V283"/><path d="M819 245L470 355"/>
+<path d="M792 320V460"/><path d="M793 535L411 566"/>
+</g>
+<g fill="#122e40" font-family="Arial,sans-serif" font-size="24" font-weight="bold" text-anchor="middle" style="paint-order:stroke;stroke:white;stroke-width:8;stroke-linejoin:round">
+<text x="179" y="276">Evaporation</text><text x="501" y="80">Condensation</text>
+<text x="650" y="217">Precipitation</text><text x="643" y="308">Runoff</text>
+<text x="795" y="398">Infiltration</text><text x="600" y="556">Groundwater</text>
+</g></svg>

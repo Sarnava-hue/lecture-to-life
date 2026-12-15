@@ -12,6 +12,8 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
     name: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
+    week_minutes: Mapped[str | None] = mapped_column(String(64))
+    exam_date: Mapped[str | None] = mapped_column(String(10))
     pending_email: Mapped[str | None] = mapped_column(String(255))
     email_code_hash: Mapped[str | None] = mapped_column(String(64))
     email_code_expires: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

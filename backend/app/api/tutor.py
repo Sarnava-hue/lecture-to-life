@@ -1,7 +1,8 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from sqlalchemy import select
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_current_user
@@ -42,7 +43,7 @@ def _resolve_optional_lecture_id(
 
     doc = db.scalar(
         select(Document).where(
-            Document.id == doc_id,
+            Document.id == doc_id, Document.is_archived.is_(False),
             Document.user_id == user_id,
         )
     )
@@ -68,6 +69,12 @@ def ask_tutor(
     enforce_study_budget(request, current_user.id)
     gemini_client = False if current_user.local_only else getattr(request.app.state, "gemini_client", None)
 
+    prior = db.scalar(select(TutorMessage).where(
+        TutorMessage.user_id == current_user.id, TutorMessage.document_id == doc_id,
+        TutorMessage.thread_id == payload.thread_id,
+    ).order_by(TutorMessage.id.desc()).limit(1))
+    if prior and prior.archived:
+        raise HTTPException(409, "Restore this conversation before continuing.")
     previous = db.scalar(select(TutorMessage.content).where(
         TutorMessage.user_id == current_user.id,
         TutorMessage.document_id == doc_id,
@@ -89,7 +96,7 @@ def ask_tutor(
 
     db.add(
         TutorMessage(
-            thread_id=payload.thread_id,
+            thread_id=payload.thread_id, thread_title=prior.thread_title if prior else None,
             user_id=current_user.id,
             document_id=doc_id,
             role="user",
@@ -101,7 +108,7 @@ def ask_tutor(
     )
     db.add(
         TutorMessage(
-            thread_id=payload.thread_id,
+            thread_id=payload.thread_id, thread_title=prior.thread_title if prior else None,
             user_id=current_user.id,
             document_id=doc_id,
             role="assistant",
@@ -170,14 +177,53 @@ def list_threads(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
     lecture_id: str | None = None,
+    archived: bool = False,
 ):
     from sqlalchemy import func
 
     doc_id = _resolve_optional_lecture_id(lecture_id, current_user.id, db)
     latest = select(func.max(TutorMessage.id)).where(
         TutorMessage.user_id == current_user.id, TutorMessage.document_id == doc_id,
-        TutorMessage.role == "user",
+        TutorMessage.role == "user", TutorMessage.archived == archived,
     ).group_by(TutorMessage.thread_id)
     rows = db.scalars(select(TutorMessage).where(TutorMessage.id.in_(latest))
                       .order_by(TutorMessage.id.desc()).limit(50))
-    return [{"id": row.thread_id, "title": row.content[:80]} for row in rows]
+    return [{"id": row.thread_id, "title": row.thread_title or row.content[:80]} for row in rows]
+
+
+class ThreadEdit(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=100)
+    archived: bool | None = None
+
+
+@router.patch("/threads/{thread}")
+def edit_thread(thread: str, payload: ThreadEdit, current_user: Annotated[User, Depends(get_current_user)],
+                db: Annotated[Session, Depends(get_db)], lecture_id: str | None = None):
+    doc_id = _resolve_optional_lecture_id(lecture_id, current_user.id, db)
+    values = {}
+    if payload.title and payload.title.strip():
+        values["thread_title"] = payload.title.strip()
+    if payload.archived is not None:
+        values["archived"] = payload.archived
+    if not values:
+        raise HTTPException(422, "Choose a name or archive state.")
+    result = db.execute(update(TutorMessage).where(
+        TutorMessage.user_id == current_user.id, TutorMessage.document_id == doc_id,
+        TutorMessage.thread_id == thread).values(**values))
+    if not result.rowcount:
+        raise HTTPException(404, "Conversation not found.")
+    db.commit()
+    return {"updated": True}
+
+
+@router.delete("/threads/{thread}")
+def delete_thread(thread: str, current_user: Annotated[User, Depends(get_current_user)],
+                  db: Annotated[Session, Depends(get_db)], lecture_id: str | None = None):
+    doc_id = _resolve_optional_lecture_id(lecture_id, current_user.id, db)
+    result = db.execute(delete(TutorMessage).where(
+        TutorMessage.user_id == current_user.id, TutorMessage.document_id == doc_id,
+        TutorMessage.thread_id == thread))
+    if not result.rowcount:
+        raise HTTPException(404, "Conversation not found.")
+    db.commit()
+    return {"deleted": True}

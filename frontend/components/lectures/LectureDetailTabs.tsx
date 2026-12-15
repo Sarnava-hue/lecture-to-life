@@ -176,7 +176,7 @@ export default function LectureDetailTabs({
       : lecture.keyTakeaways;
 
   return (
-    <Tabs defaultValue={typeof window === "undefined" ? "summary" : location.hash.startsWith("#source-") ? "transcript" : new URLSearchParams(location.search).get("tab") || "summary"}
+    <Tabs defaultValue={typeof window === "undefined" ? "summary" : (location.hash.startsWith("#source-") || new URLSearchParams(location.search).has("reference")) ? "transcript" : new URLSearchParams(location.search).get("tab") || "summary"}
       onValueChange={value => {
         const url = new URL(location.href);
         url.searchParams.set("tab", String(value));
@@ -422,12 +422,12 @@ export default function LectureDetailTabs({
                   key={segment.id}
                   id={`source-${segment.id}`}
                   ref={node => {
-                    if (node && location.hash === "#" + node.id && !node.hasAttribute("aria-current")) {
+                    if (node && (location.hash === "#" + node.id || new URLSearchParams(location.search).get("reference") === segment.reference) && !node.hasAttribute("aria-current")) {
                       node.setAttribute("aria-current", "location");
                       node.scrollIntoView?.({block: "center"});
                     }
                   }}
-                  className="rounded-xl border border-border bg-muted/20 p-4"
+                  className="rounded-xl border border-border bg-muted/20 p-4 aria-[current=location]:ring-2 aria-[current=location]:ring-primary"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h3 className="font-semibold text-foreground">
@@ -458,6 +458,8 @@ export default function LectureDetailTabs({
 
           <CardContent className="px-5">
             <ConceptMap
+              key={`${lecture?.id}-${lecture?.sourceRevision}-${lecture?.conceptNodes.length}`}
+              lecture={lecture ?? undefined}
               nodesData={lecture.conceptNodes}
               edgesData={lecture.conceptEdges}
             />

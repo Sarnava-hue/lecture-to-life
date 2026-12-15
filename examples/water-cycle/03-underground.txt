@@ -1,0 +1,7 @@
+Following the slow path
+
+Groundwater fills spaces in saturated soil and cracks in rock below the ground. A permeable layer that stores and transmits groundwater is called an aquifer. Water that enters the ground through infiltration may move downward until it reaches the saturated zone. Some soil water returns to the air through plants before it gets that far.
+
+A spring forms where groundwater emerges at the land surface. This slow supply can keep a stream flowing long after precipitation stops. A paved parking area may increase rapid runoff while reducing the amount of water entering the soil.
+
+In a model catchment with no other inputs or outputs, 100 litres of rain arrive in one hour. During that hour 35 litres leave through the stream and 10 litres return to the air. The remaining 55 litres increase water storage within the catchment. The totals alone cannot tell us how much of that storage is underground.

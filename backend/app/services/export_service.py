@@ -12,6 +12,7 @@ def _collect_note_lines(
     note: StudyNote,
     lecture_title: str,
     subject: str,
+    include_personal: bool = True,
 ) -> list[tuple[str, str]]:
     """Build ordered (kind, text) blocks shared cleanly by PDF & DOCX exporters."""
     blocks: list[tuple[str, str]] = [
@@ -101,19 +102,19 @@ def _collect_note_lines(
         for pt in note.revision_points:
             blocks.append(("bullet", str(pt)))
 
-    if note.highlights:
+    if include_personal and note.highlights:
         blocks.append(("h2", "Saved Highlights"))
         for hl in note.highlights:
             note_txt = f" — {hl.get('note')}" if hl.get("note") else ""
             blocks.append(("bullet", f"\"{hl.get('text', '')}\"{note_txt}"))
 
-    if note.annotations:
+    if include_personal and note.annotations:
         blocks.append(("h2", "Personal Annotations"))
         for ann in note.annotations:
             target = f"[{ann.get('target')}] " if ann.get("target") else ""
             blocks.append(("bullet", f"{target}{ann.get('content', '')}"))
 
-    if note.custom_markdown.strip():
+    if include_personal and note.custom_markdown.strip():
         blocks.append(("h2", "Personal Notes"))
         blocks.append(("p", note.custom_markdown.strip()))
 
@@ -124,13 +125,22 @@ def _collect_note_lines(
     return blocks
 
 
+def note_markdown(note: StudyNote, include_personal: bool) -> str:
+    doc = note.document
+    blocks = _collect_note_lines(note, (doc.title or doc.filename) if doc else note.title,
+                                 doc.subject if doc else "General", include_personal)
+    prefixes = {"h1": "# ", "h2": "## ", "h3": "### ", "bullet": "- "}
+    return "\n\n".join(prefixes.get(kind, "") + text for kind, text in blocks)
+
+
 def export_note_to_pdf_bytes(
     note: StudyNote,
     lecture_title: str,
     subject: str,
+    include_personal: bool = True,
 ) -> bytes:
     """Render a structured StudyNote into a cleanly paginated PDF via PyMuPDF."""
-    blocks = _collect_note_lines(note, lecture_title, subject)
+    blocks = _collect_note_lines(note, lecture_title, subject, include_personal)
 
     tags = {"h1", "h2", "h3"}
     parts = []
@@ -156,10 +166,11 @@ def export_note_to_docx_bytes(
     note: StudyNote,
     lecture_title: str,
     subject: str,
+    include_personal: bool = True,
 ) -> bytes:
     """Render a structured StudyNote into a formatted Word (.docx) document."""
     doc = docx.Document()
-    blocks = _collect_note_lines(note, lecture_title, subject)
+    blocks = _collect_note_lines(note, lecture_title, subject, include_personal)
 
     for kind, raw_text in blocks:
         text = raw_text.strip()

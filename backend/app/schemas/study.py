@@ -35,6 +35,10 @@ TutorResponseStyle = Literal[
 
 
 class FlashcardResponse(BaseModel):
+    deck: str
+    suspended: bool
+    updated_at: str = Field(alias="updatedAt")
+    outdated: bool = False
     id: StrId
     lecture_id: StrId = Field(alias="lectureId")
     lecture_title: str = Field(alias="lectureTitle")
@@ -60,6 +64,7 @@ class FlashcardResponse(BaseModel):
 
 
 class CreateFlashcardRequest(BaseModel):
+    deck: str = Field(default="General", max_length=100)
     lecture_id: str = Field(alias="lectureId")
     front: str = Field(..., min_length=1, max_length=2000)
     back: str = Field(..., min_length=1, max_length=4000)
@@ -72,6 +77,8 @@ class CreateFlashcardRequest(BaseModel):
 
 
 class UpdateFlashcardRequest(BaseModel):
+    deck: str | None = Field(default=None, max_length=100)
+    suspended: bool | None = None
     front: str | None = Field(default=None, min_length=1, max_length=2000)
     back: str | None = Field(default=None, min_length=1, max_length=4000)
     hint: str | None = Field(default=None, max_length=1000)
@@ -84,6 +91,7 @@ class UpdateFlashcardRequest(BaseModel):
 
 
 class GenerateFlashcardsRequest(BaseModel):
+    deck: str = Field(default="General", max_length=100)
     lecture_id: str = Field(alias="lectureId")
     topic: str = Field(default="", max_length=150)
     difficulty: str = Field(default="Medium", max_length=20)
@@ -93,6 +101,9 @@ class GenerateFlashcardsRequest(BaseModel):
 
 
 class ReviewFlashcardRequest(BaseModel):
+    task_id: int | None = Field(default=None, alias="taskId", gt=0)
+    event_id: str | None = Field(default=None, alias="eventId", min_length=8, max_length=64)
+    expected_update: str | None = Field(default=None, alias="expectedUpdate")
     flashcard_id: str | None = Field(default=None, alias="flashcardId")
     rating: ReviewRating
     next_mastery: FlashcardMastery | None = Field(default=None, alias="nextMastery")
@@ -102,6 +113,9 @@ class ReviewFlashcardRequest(BaseModel):
 
 
 class QuizQuestionResponse(BaseModel):
+    source_document_id: StrId | None = Field(default=None, alias="sourceDocumentId")
+    source_revision: int | None = Field(default=None, alias="sourceRevision")
+    disputed: bool = False
     id: StrId
     question_type: QuizQuestionType = Field(
         default="mcq", alias="questionType"
@@ -127,6 +141,11 @@ class QuizCheckQuestionRequest(BaseModel):
 
 
 class QuizQuestionResultSchema(BaseModel):
+    prompt: str = ""
+    choices: list[str] = Field(default_factory=list)
+    needs_review: bool = Field(default=False, alias="needsReview")
+    self_assessed: bool = Field(default=False, alias="selfAssessed")
+    disputed: bool = False
     question_id: StrId = Field(alias="questionId")
     question_type: QuizQuestionType = Field(
         default="mcq", alias="questionType"
@@ -189,6 +208,7 @@ class QuizDraft(BaseModel):
 
 
 class SubmitQuizRequest(BaseModel):
+    task_id: int | None = Field(default=None, alias="taskId", gt=0)
     run_id: str | None = Field(default=None, alias="runId")
     quiz_id: str | None = Field(default=None, alias="quizId")
     answers: dict[str, int] = Field(default_factory=dict)
@@ -202,6 +222,7 @@ class SubmitQuizRequest(BaseModel):
 
 
 class SubmitQuizResponse(BaseModel):
+    counted: bool = True
     attempt_id: StrId | None = Field(default=None, alias="attemptId")
     quiz_id: StrId = Field(alias="quizId")
     score_percent: int = Field(alias="scorePercent")
@@ -214,6 +235,7 @@ class SubmitQuizResponse(BaseModel):
 
 
 class QuizAttemptHistoryItem(BaseModel):
+    counted: bool = True
     missed: list[QuizQuestionResultSchema] = Field(default_factory=list)
     id: StrId
     quiz_id: StrId = Field(alias="quizId")

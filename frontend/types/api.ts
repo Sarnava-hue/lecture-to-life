@@ -116,6 +116,7 @@ export interface UploadLectureMetadata {
   folderId?: string | null;
   tags?: string[];
   allowDuplicate?: boolean;
+  uploadKey?: string;
 }
 
 export interface UpdateLectureRequest {
@@ -194,6 +195,7 @@ export interface LectureStatusResponse {
 }
 
 export interface CreateFlashcardRequest {
+  deck?: string;
   lectureId: string;
   front: string;
   back: string;
@@ -204,6 +206,8 @@ export interface CreateFlashcardRequest {
 }
 
 export interface UpdateFlashcardRequest {
+  suspended?: boolean;
+  deck?: string;
   front?: string;
   back?: string;
   hint?: string;
@@ -214,6 +218,7 @@ export interface UpdateFlashcardRequest {
 }
 
 export interface GenerateFlashcardsRequest {
+  deck?: string;
   lectureId: string;
   topic?: string;
   difficulty?: string;
@@ -221,6 +226,9 @@ export interface GenerateFlashcardsRequest {
 }
 
 export interface ReviewFlashcardRequest {
+  taskId?: number;
+  eventId?: string;
+  expectedUpdate?: string;
   flashcardId: string;
   rating: "again" | "hard" | "good" | "easy";
   nextMastery: FlashcardMastery;
@@ -235,6 +243,11 @@ export interface CheckQuizQuestionRequest {
 }
 
 export interface QuizQuestionResult {
+  prompt?: string;
+  choices?: string[];
+  needsReview?: boolean;
+  selfAssessed?: boolean;
+  disputed?: boolean;
   questionId: string;
   questionType?: QuizQuestionType;
   topic?: string;
@@ -268,6 +281,7 @@ export interface QuizRun {
 }
 
 export interface SubmitQuizRequest {
+  taskId?: number;
   runId?: string;
   quizId: string;
   answers: Record<string, number>;
@@ -277,6 +291,7 @@ export interface SubmitQuizRequest {
 }
 
 export interface SubmitQuizResponse {
+  counted?: boolean;
   attemptId?: string | null;
   quizId: string;
   scorePercent: number;
@@ -287,6 +302,7 @@ export interface SubmitQuizResponse {
 }
 
 export interface QuizAttemptHistoryItem {
+  counted?: boolean;
   missed?: QuizQuestionResult[];
   id: string;
   quizId: string;
