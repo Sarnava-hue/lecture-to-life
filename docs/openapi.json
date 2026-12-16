@@ -1289,6 +1289,56 @@
         }
       }
     },
+    "/api/v1/subjects/{subject_id}/merge": {
+      "post": {
+        "tags": [
+          "Organization"
+        ],
+        "summary": "Merge Subjects",
+        "operationId": "merge_subjects_api_v1_subjects__subject_id__merge_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "subject_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Subject Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubjectMerge"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/courses": {
       "get": {
         "tags": [
@@ -8961,6 +9011,34 @@
         ],
         "title": "SubjectMasteryPointSchema"
       },
+      "SubjectMerge": {
+        "properties": {
+          "destination": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Destination"
+          },
+          "sourceName": {
+            "type": "string",
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Sourcename"
+          },
+          "destinationName": {
+            "type": "string",
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Destinationname"
+          }
+        },
+        "type": "object",
+        "required": [
+          "destination",
+          "sourceName",
+          "destinationName"
+        ],
+        "title": "SubjectMerge"
+      },
       "SubjectResponse": {
         "properties": {
           "id": {
@@ -8996,6 +9074,18 @@
       },
       "SubjectUpdate": {
         "properties": {
+          "expectedName": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 150
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectedname"
+          },
           "name": {
             "anyOf": [
               {

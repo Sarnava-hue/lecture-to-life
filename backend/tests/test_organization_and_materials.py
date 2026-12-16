@@ -181,6 +181,41 @@ def test_organization_crud_filters_and_user_isolation(
     assert cleared_course.json()["subjectId"] is None
 
 
+def test_subject_merge_and_detach_keep_courses_folders_and_study_items(client, auth_headers, second_user_headers):
+    api = "/api/v1"
+
+    def create(route, **data):
+        response = client.post(api + route, headers=auth_headers, json=data)
+        assert response.status_code == 201, response.text
+        return response.json()["id"]
+
+    source = create("/subjects", name="Water")
+    target = create("/subjects", name="Earth")
+    course = create("/courses", title="Hydrology", subjectId=source)
+    folder = create("/folders", name="Week 1", subjectId=source)
+    uploaded = client.post(api + "/lectures/upload", headers=auth_headers, files={
+        "file": ("notes.txt", b"Water moves through soil by infiltration.", "text/plain"),
+    }, data={"subject_id": source, "course_id": course, "folder_id": folder})
+    lecture = api + "/lectures/" + uploaded.json()["lecture_id"]
+    assert client.patch(lecture, headers=auth_headers, json={"isArchived": True}).is_success
+    path = api + "/subjects/" + source
+    body = {"destination": target, "sourceName": "Water", "destinationName": "Earth"}
+    assert client.post(path + "/merge", headers=second_user_headers, json=body).status_code == 404
+    assert client.patch(path, headers=auth_headers, json={"name": "Rain"}).is_success
+    assert client.post(path + "/merge", headers=auth_headers, json=body).status_code == 409
+    body["sourceName"] = "Rain"
+    assert client.post(path + "/merge", headers=auth_headers, json=body).status_code == 204
+    for name, expected in [("Earth", target), ("General", None)]:
+        if not expected:
+            assert client.delete(api + "/subjects/" + target, headers=auth_headers).is_success
+        doc = client.get(lecture, headers=auth_headers).json()
+        assert doc["isArchived"] and doc["subjectId"] == expected and doc["subject"] == name
+        assert doc["courseId"] == course and doc["folderId"] == folder
+        for route in ("/courses", "/folders"):
+            rows = client.get(api + route, headers=auth_headers).json()
+            assert len(rows) == 1 and rows[0]["subjectId"] == expected
+
+
 def test_duplicate_detection_multimodal_formats_and_preview(
     client: TestClient,
     auth_headers: dict[str, str],

@@ -41,6 +41,18 @@ Expect client and server sections, a Compose version, `linux` and the hello-worl
 
 ## 4. Start the demo
 
+**Quick start for this laptop.** Open ordinary PowerShell and run each line. The project already has frontend dependencies on this computer. On a fresh checkout, if the check asks you to install them, run `npm.cmd --prefix frontend ci` before starting.
+
+```powershell
+Set-Location C:\project\lecture-to-life
+node scripts/demo.cjs check
+node scripts/demo.cjs start
+```
+
+Wait for the website to be ready. Open [Register](http://localhost:3000/register) and use a fictional account and a new test password. Follow the [sample course](../examples/water-cycle/README.md). Press Ctrl+C to stop the website, then run `node scripts/demo.cjs stop` in the same folder. Run `node scripts/demo.cjs status` to see container state. The launcher uses separate storage and keeps the demo database when stopped.
+
+### Manual commands if you want to see each step
+
 Stop any frontend using port 3000 with Ctrl+C in its terminal. Change the first path below if you cloned elsewhere. These environment changes apply only to the current terminal. The demo file replaces the project's default Compose environment file. The commands also clear cloud and mail settings inherited from Windows in this window.
 
 ```powershell

@@ -25,7 +25,7 @@ jobs:
         run: |
           mkdir -p backend/storage/lectures
           sudo chown -R 1000:1000 backend/storage
-          docker compose --env-file examples/water-cycle/demo.env -p ltl-demo config --quiet
+          node scripts/demo.cjs check
           docker compose up --build -d --wait --wait-timeout 180
           docker compose exec -T backend python - < scripts/verify_vector.py
           docker compose exec -T db psql -U postgres -d lecture_to_life -c "CREATE EXTENSION IF NOT EXISTS vector"

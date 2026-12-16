@@ -921,6 +921,18 @@ export async function createSubject(payload: {
   return res.data;
 }
 
+export async function renameSubject(subject: SubjectItem, name: string) {
+  await apiClient.patch(`${API_PREFIX}/subjects/${subject.id}`, {name, expectedName: subject.name});
+  dispatchWorkspaceEvent("study:updated");
+}
+
+export async function mergeSubjects(source: SubjectItem, destination: SubjectItem) {
+  await apiClient.post(`${API_PREFIX}/subjects/${source.id}/merge`, {
+    destination: Number(destination.id), sourceName: source.name, destinationName: destination.name,
+  });
+  dispatchWorkspaceEvent("study:updated");
+}
+
 export async function deleteSubject(subjectId: string): Promise<void> {
   await apiClient.delete(`${API_PREFIX}/subjects/${subjectId}`);
 }

@@ -194,6 +194,18 @@ const { chromium } = require("playwright-core");
     assert.equal(barriers.length, 0);
     await go("/materials");
     await button("Subjects, Courses & Folders").click();
+    for (const label of ["Rivers", "Geography"]) {
+      await page.getByLabel("Subject name").fill(label);
+      await button("Add subject").click();
+      await button(label).waitFor();
+    }
+    await button("Rivers").click();
+    await page.getByLabel("Merge subject into").selectOption({label:"Merge into Geography"});
+    page.once("dialog", dialog => dialog.accept());
+    const merged = page.waitForResponse(r => r.url().endsWith("/merge") && r.status() === 204);
+    await button("Merge subjects").click();
+    await merged;
+    await button("Rivers").waitFor({state:"hidden"});
     const folderName = page.getByLabel("Folder name");
     await folderName.fill("Science");
     await button("Add folder").click();

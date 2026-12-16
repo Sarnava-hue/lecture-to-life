@@ -43,6 +43,8 @@ import {
   changeFolder,
   deleteFolder,
   organizeMaterials,
+  mergeSubjects,
+  renameSubject,
   createCourse,
   createFolder,
   createSubject,
@@ -144,6 +146,10 @@ export default function MaterialsPage() {
 
   const [orgModalOpen, setOrgModalOpen] = useState(false);
   const [newSubjectName, setNewSubjectName] = useState("");
+  const [subjectEdit, setSubjectEdit] = useState<SubjectItem | null>(null);
+  const [mergeId, setMergeId] = useState("");
+  const [subjectBusy, setSubjectBusy] = useState(false);
+  const [subjectError, setSubjectError] = useState("");
   const [newCourseTitle, setNewCourseTitle] = useState("");
   const [newCourseCode, setNewCourseCode] = useState("");
   const [newCourseSubjectId, setNewCourseSubjectId] = useState("");
@@ -346,18 +352,38 @@ export default function MaterialsPage() {
     }
   }
 
-  async function handleCreateSubject(e: FormEvent) {
+  function editSubjectLabel(subject: SubjectItem | null) {
+    setSubjectEdit(subject);
+    setNewSubjectName(subject?.name ?? "");
+    setMergeId("");
+    setSubjectError("");
+  }
+
+  async function handleSubject(e: FormEvent) {
     e.preventDefault();
-    if (!newSubjectName.trim()) {
-      return;
-    }
+    const name = newSubjectName.trim();
+    const target = subjects.find(s => s.id === mergeId);
+    if (!name || subjectBusy || (mergeId && !target)) return;
+    if (subjectEdit && target && !window.confirm(
+      `Merge “${subjectEdit.name}” into “${target.name}”? All linked lectures (including archived ones), folders and courses will move. The old subject, color and description will be removed. This cannot be undone.`
+    )) return;
+    setSubjectBusy(true);
+    setSubjectError("");
     try {
-      const created = await createSubject({ name: newSubjectName.trim() });
-      setSubjects((prev) => [...prev, created]);
-      setNewSubjectName("");
+      if (subjectEdit && target) {
+        await mergeSubjects(subjectEdit, target);
+        if (subjectFilter === subjectEdit.id) setSubjectFilter(target.id);
+        if (newCourseSubjectId === subjectEdit.id) setNewCourseSubjectId(target.id);
+      } else if (subjectEdit) {
+        await renameSubject(subjectEdit, name);
+      } else {
+        await createSubject({name});
+      }
+      editSubjectLabel(null);
+      await loadWorkspace();
     } catch (err) {
-      setError(extractApiErrorMessage(err).message);
-    }
+      setSubjectError(extractApiErrorMessage(err).message);
+    } finally { setSubjectBusy(false); }
   }
 
   async function handleCreateCourse(e: FormEvent) {
@@ -966,7 +992,7 @@ export default function MaterialsPage() {
           <DialogHeader>
             <DialogTitle>Subjects, Courses &amp; Folders</DialogTitle>
             <DialogDescription>
-              Add a subject or course, or select a folder to rename or move it.
+              Select a subject to rename or merge it, or a folder to rename or move it.
             </DialogDescription>
           </DialogHeader>
 
@@ -976,16 +1002,29 @@ export default function MaterialsPage() {
                 <CardTitle className="text-sm">Subjects</CardTitle>
               </CardHeader>
               <CardContent className="space-y-3 px-4">
-                <form onSubmit={handleCreateSubject} className="flex gap-1.5">
+                <form onSubmit={handleSubject} className="space-y-2">
                   <Input
                     value={newSubjectName}
+                    aria-label="Subject name" maxLength={150} disabled={subjectBusy || Boolean(mergeId)}
                     onChange={(e) => setNewSubjectName(e.target.value)}
                     placeholder="New subject"
                     className="h-8 text-xs"
                   />
-                  <Button type="submit" size="icon-sm" aria-label="Add subject">
-                    <Plus size={14} />
+                  {subjectEdit && subjects.length > 1 && (
+                    <select value={mergeId} aria-label="Merge subject into" disabled={subjectBusy}
+                      onChange={event => { setMergeId(event.target.value); if (event.target.value) setNewSubjectName(subjectEdit.name); }}
+                      className="h-9 w-full rounded-lg border bg-background px-2">
+                      <option value="">Rename only</option>
+                      {subjects.filter(s => s.id !== subjectEdit.id).map(s =>
+                        <option key={s.id} value={s.id}>Merge into {s.name}</option>)}
+                    </select>
+                  )}
+                  <Button type="submit" size="sm" disabled={subjectBusy || !newSubjectName.trim()}>
+                    {subjectEdit ? mergeId ? "Merge subjects" : "Rename subject" : "Add subject"}
                   </Button>
+                  {subjectEdit && <Button type="button" size="sm" variant="ghost" disabled={subjectBusy}
+                    onClick={() => editSubjectLabel(null)}>Cancel</Button>}
+                  {subjectError && <p role="alert" className="text-sm">{subjectError}</p>}
                 </form>
                 <div className="max-h-40 space-y-1 overflow-y-auto text-xs">
                   {subjects.map((s) => (
@@ -993,7 +1032,8 @@ export default function MaterialsPage() {
                       key={s.id}
                       className="flex items-center justify-between rounded bg-muted/40 px-2 py-1"
                     >
-                      <span className="truncate">{s.name}</span>
+                      <button type="button" className="min-h-8 text-left wrap-anywhere hover:underline" disabled={subjectBusy}
+                        onClick={() => editSubjectLabel(s)}>{s.name}</button>
                       <Badge variant="secondary">{s.lectureCount}</Badge>
                     </div>
                   ))}

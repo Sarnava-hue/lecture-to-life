@@ -1,7 +1,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_current_user
@@ -17,6 +17,7 @@ from app.schemas.organization import (
     FolderResponse,
     FolderUpdate,
     SubjectCreate,
+    SubjectMerge,
     SubjectResponse,
     SubjectUpdate,
     TagCreate,
@@ -113,7 +114,13 @@ def update_subject(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    subject = _get_owned_or_404(Subject, subject_id, current_user.id, db, "Subject")
+    subject = db.scalar(select(Subject).where(
+        Subject.id == subject_id, Subject.user_id == current_user.id
+    ).with_for_update())
+    if subject is None:
+        raise HTTPException(404, "Subject not found.")
+    if payload.expected_name is not None and payload.expected_name != subject.name:
+        raise HTTPException(409, "This subject changed. Refresh the library before renaming it.")
     if payload.name is not None:
         cleaned = payload.name.strip()
         dup = db.scalar(
@@ -156,15 +163,56 @@ def update_subject(
     )
 
 
+def _transfer_subject(db: Session, source: Subject, target: Subject | None):
+    """Keep every linked record, including archived materials and courses."""
+    target_id = target.id if target else None
+    for model in (Folder, Course, Document):
+        changes = {"subject_id": target_id}
+        if model is Document:
+            changes["subject"] = target.name if target else "General"
+        db.execute(update(model).where(
+            model.user_id == source.user_id, model.subject_id == source.id
+        ).values(**changes))
+    # Use a direct delete after reassignment to avoid the ORM's course orphan cascade.
+    db.execute(delete(Subject).where(Subject.id == source.id, Subject.user_id == source.user_id))
+    db.commit()
+
+
+@router.post("/subjects/{subject_id}/merge", status_code=status.HTTP_204_NO_CONTENT)
+def merge_subjects(
+    subject_id: int,
+    payload: SubjectMerge,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    if subject_id == payload.destination:
+        raise HTTPException(422, "Select a different destination subject.")
+    pair = {item.id: item for item in db.scalars(
+        select(Subject).where(Subject.user_id == current_user.id,
+                              Subject.id.in_([subject_id, payload.destination]))
+        .order_by(Subject.id).with_for_update()
+    )}
+    if len(pair) != 2:
+        raise HTTPException(404, "Subject unavailable.")
+    source, target = pair[subject_id], pair[payload.destination]
+    if source.name != payload.source_name or target.name != payload.destination_name:
+        raise HTTPException(409, "The subject names changed. Refresh the library before merging.")
+    _transfer_subject(db, source, target)
+    return Response(status_code=204)
+
+
 @router.delete("/subjects/{subject_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_subject(
     subject_id: int,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    subject = _get_owned_or_404(Subject, subject_id, current_user.id, db, "Subject")
-    db.delete(subject)
-    db.commit()
+    subject = db.scalar(select(Subject).where(
+        Subject.id == subject_id, Subject.user_id == current_user.id
+    ).with_for_update())
+    if subject is None:
+        raise HTTPException(404, "Subject unavailable.")
+    _transfer_subject(db, subject, None)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

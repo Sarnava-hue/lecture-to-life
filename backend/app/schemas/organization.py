@@ -17,7 +17,14 @@ class SubjectCreate(BaseModel):
         return cleaned
 
 
+class SubjectMerge(BaseModel):
+    destination: int = Field(gt=0)
+    source_name: str = Field(alias="sourceName", min_length=1, max_length=150)
+    destination_name: str = Field(alias="destinationName", min_length=1, max_length=150)
+
+
 class SubjectUpdate(BaseModel):
+    expected_name: str | None = Field(default=None, alias="expectedName", max_length=150)
     name: str | None = Field(default=None, min_length=1, max_length=150)
     color: str | None = Field(default=None, max_length=32)
     description: str | None = Field(default=None, max_length=1000)
