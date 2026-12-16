@@ -270,7 +270,7 @@ def document_to_lecture_response(
         keyTakeaways=[] if compact else list(document.key_takeaways or []),
         sourceRevision=document.source_revision or 0,
         hasTranscriptOverride=False if compact else bool(document.transcript_override),
-        diagramMasks=[] if compact else document.diagram_masks or [],
+        diagramMasks=[] if compact or document.source_type != "image" else document.diagram_masks or [],
         segments=[] if compact else [
             LectureSegmentSchema(**seg) for seg in (document.segments or [])
         ],

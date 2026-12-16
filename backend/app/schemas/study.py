@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -76,7 +76,18 @@ class CreateFlashcardRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
+class OrganizeCardsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    versions: dict[
+        Annotated[str, Field(pattern=r"^[1-9][0-9]{0,9}$")],
+        Annotated[str, Field(min_length=1, max_length=64)],
+    ] = Field(min_length=1, max_length=500)
+    action: Literal["move", "suspend", "resume"]
+    destination: str | None = Field(default=None, min_length=1, max_length=100, pattern=r"^[^\x00-\x1f]+$")
+
+
 class UpdateFlashcardRequest(BaseModel):
+    expected_update: str | None = Field(default=None, alias="expectedUpdate")
     deck: str | None = Field(default=None, max_length=100)
     suspended: bool | None = None
     front: str | None = Field(default=None, min_length=1, max_length=2000)
@@ -314,6 +325,8 @@ class WeeklyStudyPointSchema(BaseModel):
 class QuizScorePointSchema(BaseModel):
     attempt: str
     score: int
+    difficulty: str
+    first_attempt: bool = Field(alias="firstAttempt")
 
 
 class SubjectMasteryPointSchema(BaseModel):

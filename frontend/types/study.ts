@@ -308,6 +308,8 @@ export interface WeeklyStudyPoint {
 export interface QuizScorePoint {
   attempt: string;
   score: number;
+  difficulty?: string;
+  firstAttempt?: boolean;
 }
 
 export interface SubjectMasteryPoint {

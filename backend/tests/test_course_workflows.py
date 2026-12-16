@@ -120,6 +120,36 @@ def test_reviews_and_note_trash(client, auth_headers, second_user_headers):
     assert client.post(path + "/restore", headers=auth_headers).json()["title"] == note["title"]
 
 
+def test_organize_cards_is_atomic_and_preserves_history(client, auth_headers, second_user_headers):
+    upload(client, auth_headers)
+    root = API + "/flashcards"
+    first, second = client.get(root, headers=auth_headers).json()[:2]
+    one, two = root + "/" + first["id"], root + "/" + second["id"]
+    reviewed = client.post(one + "/review", headers=auth_headers, json={"rating": "good"}).json()
+    paused = client.patch(two, headers=auth_headers, json={"suspended": True}).json()
+    url = root + "/decks/organize"
+    versions = {c["id"]: c["updatedAt"] for c in [reviewed, second]}
+    move = {"action": "move", "destination": "  Revision  ", "versions": versions}
+    assert client.post(url, json=move, headers=second_user_headers).status_code == 404
+    assert client.post(url, json=move, headers=auth_headers).status_code == 409
+    assert client.get(root, headers=auth_headers).json()[0] == reviewed
+    versions[second["id"]] = paused["updatedAt"]
+    assert client.post(url, headers=auth_headers, json={**move, "destination": " "}).status_code == 422
+    result = client.post(url, headers=auth_headers, json=move)
+    assert result.is_success, result.text
+    moved = client.get(root, headers=auth_headers).json()[:2]
+    for card, original in zip(moved, [reviewed, paused], strict=True):
+        assert card == {**original, "updatedAt": result.json()[card["id"]], "deck": "Revision"}
+    stale = {"deck": "Old", "expectedUpdate": reviewed["updatedAt"]}
+    assert client.patch(one, headers=auth_headers, json=stale).status_code == 409
+    for action in ["suspend", "resume"]:
+        body = {"versions": result.json(), "action": action}
+        result = client.post(url, headers=auth_headers, json=body)
+        assert result.is_success
+        for card in client.get(root, headers=auth_headers).json()[:2]:
+            assert card["suspended"] == (action == "suspend")
+
+
 def test_tutor_thread_management(client, auth_headers, second_user_headers):
     url = API + "/tutor"
     ask = {

@@ -205,7 +205,9 @@ def test_quizzes_tutor_and_progress_analytics(
     assert progress_res.status_code == 200
     progress = progress_res.json()
     assert len(progress["weeklyStudy"]) == 7
-    assert progress["quizTrend"] == [{"attempt": "Attempt 1", "score": 100}]
+    assert progress["quizTrend"] == [{
+        "attempt": "Attempt 1", "score": 100, "difficulty": quiz["difficulty"], "firstAttempt": True
+    }]
     assert progress["subjectMastery"][0]["subject"] == "Databases"
     assert progress["totalFlashcards"] >= 1
     assert progress["totalQuizzes"] == 1

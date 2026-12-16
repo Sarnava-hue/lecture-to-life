@@ -56,6 +56,8 @@ from app.schemas.notes import (
 from app.schemas.study import study_level
 from app.services import tag_service
 from app.services.analytics_service import get_lecture_counts
+from app.services.captions import caption_segments
+from app.services.diagram_sources import masks_for, panels, render_panel, selected_panel
 from app.services.gemini_service import (
     SUMMARY_VERSION,
     generate_concept_map,
@@ -736,6 +738,11 @@ def reprocess_lecture(
     if payload and "transcript" in payload.model_fields_set:
         if payload.transcript is not None and (not payload.transcript.strip() or "\x00" in payload.transcript):
             raise HTTPException(422, "Provide readable transcript text.")
+        if payload.transcript:
+            try:
+                caption_segments(payload.transcript, lecture_id)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
         document.transcript_override = payload.transcript.strip() if payload.transcript else None
 
     if payload and payload.targets is not None:
@@ -899,24 +906,59 @@ def regenerate_lecture_mind_map(
     )
 
 
+@router.get("/{lecture_id}/diagram/panels")
+def diagram_panels(
+    lecture_id: int, request: Request,
+    current_user: Annotated[User, Depends(get_current_user)], db: Annotated[Session, Depends(get_db)],
+):
+    document = _get_owned_lecture_or_404(lecture_id, current_user.id, db)
+    if document.is_archived:
+        raise HTTPException(404, "Lecture unavailable.")
+    path = _resolve_stored_file_or_404(document, request)
+    return [{"number": number, "title": item.title, "masks": masks_for(document.diagram_masks, number)}
+            for number, item in enumerate(panels(path, document.source_type), 1)]
+
+
+@router.get("/{lecture_id}/diagram/panels/{number}", response_class=Response)
+def diagram_panel(
+    lecture_id: int, number: int, request: Request,
+    current_user: Annotated[User, Depends(get_current_user)], db: Annotated[Session, Depends(get_db)],
+):
+    document = _get_owned_lecture_or_404(lecture_id, current_user.id, db)
+    if document.is_archived:
+        raise HTTPException(404, "Lecture unavailable.")
+    enforce_study_budget(request, current_user.id)
+    path = _resolve_stored_file_or_404(document, request)
+    return Response(render_panel(path, document.source_type, number), media_type="image/png")
+
+
 @router.put("/{lecture_id}/diagram", response_model=list[DiagramMask])
 def save_diagram(
     lecture_id: int,
     payload: DiagramEdit,
+    request: Request,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
+    panel: int = Query(default=0, ge=0, le=5000),
 ):
-    """Save private, percentage-based label masks without altering the original image."""
+    """Save private labels for one image, PDF page or Office figure."""
     document = _get_owned_lecture_or_404(lecture_id, current_user.id, db)
-    db.refresh(document, attribute_names=["diagram_masks", "source_type"], with_for_update=True)
-    if document.source_type != "image":
-        raise HTTPException(400, "Choose an uploaded image for diagram practice.")
-    if document.diagram_masks != [mask.model_dump() for mask in payload.previous]:
+    if panel:
+        selected_panel(_resolve_stored_file_or_404(document, request), document.source_type, panel)
+    elif document.source_type != "image":
+        raise HTTPException(400, "Choose an image or document page for diagram practice.")
+    db.refresh(document, attribute_names=["diagram_masks", "is_archived"], with_for_update=True)
+    if document.is_archived:
+        raise HTTPException(404, "Lecture unavailable.")
+    if masks_for(document.diagram_masks, panel) != [mask.model_dump() for mask in payload.previous]:
         raise HTTPException(409, "The diagram changed elsewhere. Reopen the preview before editing.")
     if any(m.left + m.width > 100 or m.top + m.height > 100 or not m.prompt.strip()
            or not m.answer.strip() for m in payload.masks):
         raise HTTPException(422, "Each label needs a prompt, an answer and a box inside the image.")
-    document.diagram_masks = [mask.model_dump() for mask in payload.masks]
+    other = [m for m in document.diagram_masks if m.get("panel", 0) != panel]
+    if len(other) + len(payload.masks) > 500:
+        raise HTTPException(422, "A document can have up to 500 saved labels.")
+    document.diagram_masks = other + [dict(mask.model_dump(), panel=panel) for mask in payload.masks]
     db.commit()
     return payload.masks
 

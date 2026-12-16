@@ -1,6 +1,7 @@
 import io
 import json
 import logging
+import math
 import re
 import shutil
 import subprocess
@@ -17,9 +18,12 @@ from PIL import Image
 from pypdf import PdfReader
 
 from app.core.config import settings
+from app.services.captions import caption_segments, start_time
+from app.services.diagram_sources import ordered_slides
+from app.services.pdf_runtime import pdf_operation
 
 logger = logging.getLogger(__name__)
-_MAX_PPTX_SLIDE_XML_BYTES = 2 * 1024 * 1024
+
 
 
 def _resolve_binary(configured: str, fallback_names: tuple[str, ...]) -> str | None:
@@ -190,7 +194,7 @@ def _extract_pdf_segments(
     segments: list[dict[str, Any]] = []
 
     try:
-        with pymupdf.open(str(file_path)) as pdf_doc:
+        with pdf_operation(), pymupdf.open(str(file_path)) as pdf_doc:
             page_count = len(pdf_doc)
             _check_pages(page_count)
             for index, page in enumerate(pdf_doc, start=1):
@@ -322,28 +326,9 @@ def _extract_docx_segments(
 def _extract_pptx_segments(
     file_path: Path, lecture_id: int
 ) -> tuple[str, list[dict[str, Any]], str]:
-    slide_pattern = re.compile(r"^ppt/slides/slide(\d+)\.xml$")
     slides: list[tuple[int, str]] = []
-
     with zipfile.ZipFile(file_path, "r") as archive:
-        slide_entries: list[tuple[int, zipfile.ZipInfo]] = []
-        for info in archive.infolist():
-            match = slide_pattern.match(info.filename)
-            if match and info.file_size <= _MAX_PPTX_SLIDE_XML_BYTES:
-                slide_entries.append((int(match.group(1)), info))
-
-        slide_entries.sort(key=lambda item: item[0])
-        if {"ppt/presentation.xml", "ppt/_rels/presentation.xml.rels"}.issubset(archive.namelist()):
-            import posixpath
-            rels = ElementTree.fromstring(archive.read("ppt/_rels/presentation.xml.rels"))
-            paths = {r.attrib.get("Id"): posixpath.normpath(
-                posixpath.join("ppt", r.attrib.get("Target", ""))).lstrip("/") for r in rels}
-            presentation = ElementTree.fromstring(archive.read("ppt/presentation.xml"))
-            ordered = [paths.get(key) for node in presentation.iter() if node.tag.endswith("}sldId")
-                       for name, key in node.attrib.items() if name.endswith("}id")]
-            entries = {info.filename: info for _, info in slide_entries}
-            if ordered:
-                slide_entries = [(i, entries[path]) for i, path in enumerate(ordered, start=1) if path in entries]
+        slide_entries = ordered_slides(archive)
         for slide_num, info in slide_entries:
             raw_xml = archive.read(info.filename)
             root = ElementTree.fromstring(raw_xml)
@@ -471,6 +456,10 @@ def _extract_txt_segments(
 
 
 def segment_transcript(text: str, lecture_id: int) -> tuple[str, list[dict[str, Any]], str]:
+    captions = caption_segments(text, lecture_id)
+    if captions:
+        duration = max(start_time(item["reference"].split("–")[1]) for item in captions)
+        return _timed_text(captions), captions, _format_duration_seconds(duration) or "Recording"
     raw_text = text.replace("\r\n", "\n").strip()
     paragraphs = [p.strip() for p in raw_text.split("\n\n") if p.strip()]
     if not paragraphs and raw_text:
@@ -490,7 +479,11 @@ def segment_transcript(text: str, lecture_id: int) -> tuple[str, list[dict[str, 
     return raw_text, segments, f"{est_minutes} min read"
 
 
-def _probe_media_duration(file_path: Path) -> str | None:
+def _timed_text(segments: list[dict[str, Any]]) -> str:
+    return "\n\n".join(f"[{s['reference']}] {s['text']}" for s in segments)
+
+
+def _probe_media_duration(file_path: Path) -> float | None:
     ffprobe_bin = _resolve_binary("", ("ffprobe",))
     if not ffprobe_bin:
         return None
@@ -512,7 +505,9 @@ def _probe_media_duration(file_path: Path) -> str | None:
             check=False,
         )
         if proc.returncode == 0 and proc.stdout.strip():
-            return _format_duration_seconds(float(proc.stdout.strip()))
+            duration = float(proc.stdout.strip())
+            if math.isfinite(duration) and duration > 0:
+                return duration
     except Exception as exc:
         logger.debug("ffprobe duration lookup skipped: %s", exc)
     return None
@@ -553,11 +548,19 @@ def _extract_keyframes_with_ffmpeg(
     video_path: Path,
     out_dir: Path,
     ffmpeg_bin: str,
-    max_frames: int = 24,
-    spacing: int = 30,
-) -> list[Path]:
-    """Sample periodic keyframes from a lecture video for slide/board OCR."""
+    duration: float | None,
+) -> list[tuple[Path, float]]:
+    """Reserve regular samples across the video, plus scene changes and the closing slide."""
     pattern = out_dir / "frame_%03d.png"
+    spacing = max(30.0, duration / 19) if duration else 30.0
+    bucket = f"floor(t/{spacing})"
+    selection = (
+        f"isnan(prev_selected_t)+gt({bucket},floor(prev_selected_t/{spacing}))"
+        f"+gt(scene,0.35)*gt(t-prev_selected_t,2)*lt(selected_n,{bucket}+4)"
+    )
+    if duration:
+        end = max(0.0, duration - 1)
+        selection += f"+gte(t,{end})*lt(prev_selected_t,{end})"
     try:
         proc = subprocess.run(
             [
@@ -566,9 +569,11 @@ def _extract_keyframes_with_ffmpeg(
                 "-i",
                 str(video_path),
                 "-vf",
-                f"fps=1/{spacing}:start_time=0",
+                f"select='{selection}',scale='min(iw,1600)':'min(ih,1600)':force_original_aspect_ratio=decrease,showinfo",
+                "-fps_mode",
+                "vfr",
                 "-frames:v",
-                str(max_frames),
+                "24",
                 str(pattern),
             ],
             capture_output=True,
@@ -578,7 +583,16 @@ def _extract_keyframes_with_ffmpeg(
         )
         if proc.returncode != 0:
             return []
-        return sorted(out_dir.glob("frame_*.png"))
+        times = [
+            float(value) for value in re.findall(
+                r"Parsed_showinfo[^\n]*?\bpts_time:\s*([-+0-9.eE]+)", proc.stderr
+            )
+        ]
+        frames = sorted(out_dir.glob("frame_*.png"))
+        if len(times) != len(frames):
+            logger.warning("Frame timestamps unavailable for %s", video_path.name)
+            return []
+        return list(zip(frames, times, strict=True))
     except Exception as exc:
         logger.warning("ffmpeg keyframe sampling failed for %s: %s", video_path.name, exc)
         return []
@@ -671,7 +685,8 @@ def _extract_audio_or_video_segments(
     content_type: str = "",
     gemini_client: Any = None,
 ) -> tuple[str, list[dict[str, Any]], str]:
-    probed_duration = _probe_media_duration(file_path)
+    media_seconds = _probe_media_duration(file_path)
+    probed_duration = _format_duration_seconds(media_seconds)
     ffmpeg_bin = _resolve_binary(settings.FFMPEG_PATH, ("ffmpeg",))
     has_gemini = gemini_client is not False and (gemini_client is not None or bool(settings.GEMINI_API_KEY.strip()))
 
@@ -714,20 +729,18 @@ def _extract_audio_or_video_segments(
         if source_type == "video" and ffmpeg_bin:
             frames_dir = tmp_dir / "frames"
             frames_dir.mkdir(exist_ok=True)
-            seconds = (int(probed_duration.split()[0]) * 60
-                       if probed_duration and probed_duration.endswith(" min") else 0)
-            spacing = max(30, (seconds + 23) // 24)
-            keyframes = _extract_keyframes_with_ffmpeg(
-                file_path, frames_dir, ffmpeg_bin, spacing=spacing
-            )
-            for idx, frame_path in enumerate(keyframes, start=1):
+            keyframes = _extract_keyframes_with_ffmpeg(file_path, frames_dir, ffmpeg_bin, media_seconds)
+            for idx, (frame_path, timestamp) in enumerate(keyframes, start=1):
                 frame_text = _run_ocr_on_bytes(
                     frame_path.read_bytes(),
                     mime_type="image/png",
                     gemini_client=gemini_client,
                 )
                 if frame_text and frame_text not in transcript_text:
-                    timestamp_ref = _format_timestamp((idx - 1) * spacing)
+                    seconds, millis = divmod(max(0, round(timestamp * 1000)), 1000)
+                    timestamp_ref = _format_timestamp(seconds)
+                    if millis:
+                        timestamp_ref += f".{millis:03d}"
                     segments.append(
                         {
                             "id": f"{lecture_id}-vf{idx}",
@@ -743,6 +756,9 @@ def _extract_audio_or_video_segments(
                     )
 
     if segments:
+        if any("-vf" in seg["id"] for seg in segments):
+            segments.sort(key=lambda seg: start_time(seg["reference"]) or 0)
+            transcript_text = _timed_text(segments)
         final_duration = duration or (
             "Video" if source_type == "video" else "Audio"
         )

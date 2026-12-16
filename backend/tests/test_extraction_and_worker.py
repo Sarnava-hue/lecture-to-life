@@ -261,6 +261,8 @@ def test_video_ffmpeg_whisper_and_keyframe_ocr_pipeline(
                 out_arg.write_bytes(b"RIFF" + b"\x00" * 44)
             elif "frame_" in out_arg.name:
                 (out_arg.parent / "frame_001.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+                assert "showinfo" in cmd[cmd.index("-vf") + 1]
+                return SimpleNamespace(returncode=0, stdout="", stderr="[Parsed_showinfo_2] n:0 pts_time:36.125")
             return SimpleNamespace(returncode=0, stdout="", stderr="")
         if exe == "whisper":
             audio_arg = Path(cmd[1])
@@ -299,3 +301,4 @@ def test_video_ffmpeg_whisper_and_keyframe_ocr_pipeline(
     assert segments[0]["reference"] == "00:00–00:12"
     assert "(en)" in segments[0]["label"]
     assert segments[1]["label"] == "Slide Frame 1"
+    assert segments[1]["reference"] == "00:36.125"

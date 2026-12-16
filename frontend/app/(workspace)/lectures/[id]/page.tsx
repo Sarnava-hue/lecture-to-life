@@ -21,6 +21,7 @@ import LectureDetailTabs from "@/components/lectures/LectureDetailTabs";
 import RevisionCompare from "@/components/lectures/RevisionCompare";
 import SharePanel from "@/components/lectures/SharePanel";
 import MaterialPreviewDialog from "@/components/lectures/MaterialPreviewDialog";
+import { transcriptDraft } from "@/lib/recording";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -49,6 +50,7 @@ export default function LectureDetailPage() {
   const [jobs, setJobs] = useState<ProcessingJob[]>([]);
   const [loading, setLoading] = useState(!mockMode);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [startAt, setStartAt] = useState<number>();
   const [retrying, setRetrying] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -376,9 +378,37 @@ export default function LectureDetailPage() {
               of extraction until you switch back to the original file. Your original, notes, cards and
               quizzes stay saved. Existing study materials may refer to earlier sections.
             </p>
+            {(lecture.sourceType === "audio" || lecture.sourceType === "video") && (
+              <label className="block">
+                Import captions (.srt or .vtt). Review the text before processing.
+                <input className="mt-2 block max-w-full" type="file" accept=".srt,.vtt"
+                  aria-label="Import captions" disabled={retrying}
+                  onChange={async event => {
+                    const file = event.target.files?.[0];
+                    const field = event.target.form?.elements.namedItem("transcript");
+                    if (!file || !(field instanceof HTMLTextAreaElement)) return;
+                    if (file.size > 8_000_000) {
+                      setActionError("Choose a caption file under 8 MB.");
+                      return;
+                    }
+                    try {
+                      const text = await file.text();
+                      if (!text.includes("-->") || text.length > 2_000_000 || text.includes("\u0000")) {
+                        setActionError("Choose UTF-8 subtitles with cue times and up to two million characters.");
+                        return;
+                      }
+                      field.value = text;
+                      setActionError("");
+                      field.focus();
+                    } catch {
+                      setActionError("Could not read these captions. Paste them below instead.");
+                    }
+                  }} />
+              </label>
+            )}
             <textarea name="transcript" aria-label="Corrected lecture transcript" required rows={8}
               className="w-full rounded-lg border bg-background p-3"
-              defaultValue={lecture.segments.map(segment => segment.text).join("\n\n")} />
+              defaultValue={transcriptDraft(lecture.segments)} />
             <div className="flex flex-wrap gap-2">
               <Button type="submit" disabled={retrying}>Process transcript</Button>
               {lecture.hasTranscriptOverride && <Button type="button" variant="outline" disabled={retrying}
@@ -399,12 +429,15 @@ export default function LectureDetailPage() {
         </div>
       )}
 
-      <LectureDetailTabs key={`${lecture.id}-${lecture.latestJob?.id}-${lecture.status}`} lecture={lecture} flashcards={lectureFlashcards} />
+      <LectureDetailTabs key={`${lecture.id}-${lecture.latestJob?.id}-${lecture.status}`} lecture={lecture} flashcards={lectureFlashcards}
+        onSeek={!mockMode && (lecture.sourceType === "audio" || lecture.sourceType === "video")
+          ? time => { setStartAt(time); setPreviewOpen(true); } : undefined} />
 
       {!mockMode && lecture.status === "ready" && <SharePanel key={lecture.latestJob?.id ?? lecture.id} lecture={lecture} />}
       <MaterialPreviewDialog
+        startAt={startAt}
         lecture={previewOpen ? lecture : null}
-        onClose={() => setPreviewOpen(false)}
+        onClose={() => { setPreviewOpen(false); setStartAt(undefined); }}
       />
     </div>
   );

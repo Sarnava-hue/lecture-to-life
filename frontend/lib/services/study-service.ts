@@ -1185,6 +1185,24 @@ export async function deleteFlashcard(id: string) {
   if (!isMockModeEnabled()) await apiClient.delete(`${API_PREFIX}/flashcards/${id}`);
 }
 
+export async function organizeFlashcards(
+  cards: Flashcard[],
+  action: "move" | "suspend" | "resume",
+  destination?: string
+): Promise<Flashcard[]> {
+  const versions = Object.fromEntries(cards.map(card => [card.id, card.updatedAt]));
+  const response = await apiClient.post<Record<string, string>>(
+    `${API_PREFIX}/flashcards/decks/organize`,
+    { versions, action, destination }
+  );
+  dispatchWorkspaceEvent("study:updated");
+  return cards.map(card => ({
+    ...card,
+    updatedAt: response.data[card.id],
+    ...(action === "move" ? { deck: destination } : { suspended: action === "suspend" }),
+  }));
+}
+
 export async function updateFlashcard(
   flashcardId: string,
   payload: UpdateFlashcardRequest

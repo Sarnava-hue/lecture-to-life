@@ -12,4 +12,8 @@ An original, fictional lesson pack for exercising Lecture-to-Life without studen
 5. Open Preview and add a practice label. Cover the word Infiltration near the right edge. Use left 74%, top 60%, width 18%, height 10%. Ask “Which process takes surface water into soil?” and save “Infiltration” as the answer. Type an answer before revealing. Try the text-only option and repeat after 24 hours. Progress shows separate counts for each mode.
 6. Add a private note. Preview a copy with personal content unchecked. Confirm the private text is absent. Share a selected lecture passage, inspect the exact preview, then open its link in a private window. Revoke it and reload that window. Previously copied content cannot be recalled.
 
+7. In Flashcards, select the first lecture and choose **Organize cards**. Move two cards to a deck named Rainfall. Review one and suspend the other. Move both to a new deck and verify that the review date and suspension stay in place.
+8. Place [basin.png](basin.png) in a Word document or PowerPoint slide. Upload the file, open **Preview → Practice diagrams** and label the embedded figure. Export the same material to PDF to practice with the complete page layout.
+9. [rain.vtt](rain.vtt) supplies three timed captions for a six-second recording. The [browser check](../../scripts/study-smoke.cjs) creates silent audio, imports this file and checks that selecting the second caption seeks to 2.25 seconds.
+
 The API checks in [test_course_workflows.py](../../backend/tests/test_course_workflows.py) use these same files. Synthetic checks can verify behavior and expected answers. A claim about learning gains needs student outcomes and consent.

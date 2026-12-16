@@ -12,7 +12,8 @@ const style = (box: Box) => ({
   left: box.left + "%", top: box.top + "%", width: box.width + "%", height: box.height + "%",
 });
 
-export default function DiagramPractice({ lecture, src, onSaved }: {
+export default function DiagramPractice({ lecture, src, onSaved, panel = 0 }: {
+  panel?: number;
   lecture: Lecture;
   src: string;
   onSaved: (masks: DiagramMask[]) => void;
@@ -30,7 +31,7 @@ export default function DiagramPractice({ lecture, src, onSaved }: {
     setError("");
     try {
       const { data } = await apiClient.post<{correct: boolean}>(`/api/v1/recall/${lecture.id}`, {
-        index, prompt: masks[index].prompt, answer, kind: textOnly ? "text" : "diagram",
+        index, panel, prompt: masks[index].prompt, answer, kind: textOnly ? "text" : "diagram",
       });
       setFeedback(prev => ({ ...prev, [index]: data.correct }));
       setRevealed(prev => [...prev, index]);
@@ -45,7 +46,7 @@ export default function DiagramPractice({ lecture, src, onSaved }: {
     try {
       const { data } = await apiClient.put<DiagramMask[]>(`/api/v1/lectures/${lecture.id}/diagram`, {
         previous: masks, masks: next,
-      });
+      }, { params: {panel} });
       onSaved(data);
       setFeedback({});
       setRevealed([]);

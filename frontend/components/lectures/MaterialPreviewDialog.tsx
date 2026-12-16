@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import DiagramPractice from "./DiagramPractice";
+import DocumentPractice from "./DocumentPractice";
 import { Download, Loader2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -22,11 +23,13 @@ import {
 import type { Lecture } from "@/types/study";
 
 export interface MaterialPreviewDialogProps {
+  startAt?: number;
   lecture: Lecture | null;
   onClose: () => void;
 }
 
 export default function MaterialPreviewDialog({
+  startAt,
   lecture: selected,
   onClose,
 }: MaterialPreviewDialogProps) {
@@ -35,6 +38,9 @@ export default function MaterialPreviewDialog({
   const [detail, setDetail] = useState<Lecture | null>(null);
   const fileId = selected?.id;
   const fileType = selected?.sourceType;
+  const [practiceId, setPracticeId] = useState("");
+  const practicing = !!fileId && fileId === practiceId;
+  const hasFigures = !mockMode && (fileType === "pdf" || fileType === "docx" || fileType === "pptx");
   const needsDetail = selected?.segments.length === 0;
   const lecture = detail && fileId === detail.id && selected?.latestJob?.id === detail.latestJob?.id
     ? detail : selected;
@@ -47,6 +53,14 @@ export default function MaterialPreviewDialog({
   }, [fileId, needsDetail, mockMode, selected?.latestJob?.id]);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  function seekToReference(player: HTMLMediaElement) {
+    if (startAt === undefined) return;
+    if (startAt >= player.duration) {
+      setError("That timestamp is beyond the end of this recording. Check the transcript.");
+      return;
+    }
+    player.currentTime = startAt;
+  }
 
   const isBinaryMedia =
     lecture?.sourceType === "pdf" ||
@@ -55,7 +69,7 @@ export default function MaterialPreviewDialog({
     lecture?.sourceType === "video";
 
   useEffect(() => {
-    if (!fileId || !isBinaryMedia || mockMode) {
+    if (!fileId || !isBinaryMedia || mockMode || practicing) {
       return;
     }
 
@@ -103,13 +117,14 @@ export default function MaterialPreviewDialog({
         URL.revokeObjectURL(createdUrl);
       }
     };
-  }, [isBinaryMedia, fileId, fileType, mockMode]);
+  }, [isBinaryMedia, fileId, fileType, mockMode, practicing]);
 
   return (
     <Dialog
       open={Boolean(lecture)}
       onOpenChange={(open) => {
         if (!open) {
+          setPracticeId("");
           onClose();
         }
       }}
@@ -133,7 +148,11 @@ export default function MaterialPreviewDialog({
 
         {lecture && (
           <div className="max-h-[65vh] overflow-y-auto rounded-xl border border-border bg-muted/20 p-4">
-            {isBinaryMedia && !mockMode ? (
+            {hasFigures && <Button size="sm" variant="outline" className="mb-3"
+              onClick={() => setPracticeId(practicing ? "" : lecture.id)}>
+              {practicing ? "Back to preview" : "Practice diagrams"}
+            </Button>}
+            {hasFigures && practicing ? <DocumentPractice key={lecture.id} lecture={lecture}/> : isBinaryMedia && !mockMode ? (
               loading ? (
                 <div className="flex h-64 items-center justify-center gap-2 text-sm text-muted-foreground">
                   <Loader2 size={18} className="animate-spin text-primary" />
@@ -165,7 +184,8 @@ export default function MaterialPreviewDialog({
                   onSaved={(diagramMasks) => setDetail({ ...lecture, diagramMasks })} />
               ) : blobUrl && lecture.sourceType === "audio" ? (
                 <div className="space-y-4 py-6">
-                  <audio preload="metadata" crossOrigin="use-credentials" controls src={blobUrl} className="w-full" />
+                  <audio preload="metadata" crossOrigin="use-credentials" controls src={blobUrl} className="w-full"
+                    onLoadedMetadata={event => seekToReference(event.currentTarget)} />
                   {lecture.segments.length > 0 && (
                     <div className="space-y-2">
                       {lecture.segments.slice(0, 5).map((seg) => (
@@ -186,6 +206,7 @@ export default function MaterialPreviewDialog({
                 </div>
               ) : blobUrl && lecture.sourceType === "video" ? (
                 <video preload="metadata" crossOrigin="use-credentials"
+                  onLoadedMetadata={event => seekToReference(event.currentTarget)}
                   controls
                   src={blobUrl}
                   className="mx-auto max-h-[55vh] w-full rounded-lg bg-black"
@@ -240,7 +261,7 @@ export default function MaterialPreviewDialog({
               Download Original
             </Button>
           )}
-          <Button type="button" onClick={onClose}>
+          <Button type="button" onClick={() => {setPracticeId(""); onClose();}}>
             Close
           </Button>
         </DialogFooter>

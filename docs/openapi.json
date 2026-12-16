@@ -2606,13 +2606,107 @@
         }
       }
     },
+    "/api/v1/lectures/{lecture_id}/diagram/panels": {
+      "get": {
+        "tags": [
+          "Lectures"
+        ],
+        "summary": "Diagram Panels",
+        "operationId": "diagram_panels_api_v1_lectures__lecture_id__diagram_panels_get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "lecture_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Lecture Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/lectures/{lecture_id}/diagram/panels/{number}": {
+      "get": {
+        "tags": [
+          "Lectures"
+        ],
+        "summary": "Diagram Panel",
+        "operationId": "diagram_panel_api_v1_lectures__lecture_id__diagram_panels__number__get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "lecture_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Lecture Id"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/lectures/{lecture_id}/diagram": {
       "put": {
         "tags": [
           "Lectures"
         ],
         "summary": "Save Diagram",
-        "description": "Save private, percentage-based label masks without altering the original image.",
+        "description": "Save private labels for one image, PDF page or Office figure.",
         "operationId": "save_diagram_api_v1_lectures__lecture_id__diagram_put",
         "security": [
           {
@@ -2627,6 +2721,18 @@
             "schema": {
               "type": "integer",
               "title": "Lecture Id"
+            }
+          },
+          {
+            "name": "panel",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 5000,
+              "minimum": 0,
+              "default": 0,
+              "title": "Panel"
             }
           }
         ],
@@ -3547,6 +3653,57 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/flashcards/decks/organize": {
+      "post": {
+        "tags": [
+          "Flashcards"
+        ],
+        "summary": "Organize Cards",
+        "description": "Apply one operation to an explicit selection and return the new card versions.",
+        "operationId": "organize_cards_api_v1_flashcards_decks_organize_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrganizeCardsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Organize Cards Api V1 Flashcards Decks Organize Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
       }
     },
     "/api/v1/flashcards/{flashcard_id}/review": {
@@ -5020,6 +5177,13 @@
       },
       "Answer": {
         "properties": {
+          "panel": {
+            "type": "integer",
+            "maximum": 5000.0,
+            "minimum": 0.0,
+            "title": "Panel",
+            "default": 0
+          },
           "kind": {
             "type": "string",
             "enum": [
@@ -7011,6 +7175,53 @@
         ],
         "title": "MessageResponse"
       },
+      "OrganizeCardsRequest": {
+        "properties": {
+          "versions": {
+            "patternProperties": {
+              "^[1-9][0-9]{0,9}$": {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              }
+            },
+            "type": "object",
+            "maxProperties": 500,
+            "minProperties": 1,
+            "title": "Versions"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "move",
+              "suspend",
+              "resume"
+            ],
+            "title": "Action"
+          },
+          "destination": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "versions",
+          "action"
+        ],
+        "title": "OrganizeCardsRequest"
+      },
       "ProcessingJobResponse": {
         "properties": {
           "canRecover": {
@@ -7744,12 +7955,22 @@
           "score": {
             "type": "integer",
             "title": "Score"
+          },
+          "difficulty": {
+            "type": "string",
+            "title": "Difficulty"
+          },
+          "firstAttempt": {
+            "type": "boolean",
+            "title": "Firstattempt"
           }
         },
         "type": "object",
         "required": [
           "attempt",
-          "score"
+          "score",
+          "difficulty",
+          "firstAttempt"
         ],
         "title": "QuizScorePointSchema"
       },
@@ -9323,6 +9544,17 @@
       },
       "UpdateFlashcardRequest": {
         "properties": {
+          "expectedUpdate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectedupdate"
+          },
           "deck": {
             "anyOf": [
               {

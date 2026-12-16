@@ -450,9 +450,22 @@ def compute_user_analytics(db: Session, user: User) -> dict:
         for day in seven_days
     ]
 
-    recent_attempts = db.execute(select(QuizAttempt.score_percent).where(*scope).order_by(*newest).limit(20)).all()[::-1]
+    # Rank before limiting the window so an older quiz's retry remains a retry.
+    recent_attempts = db.execute(
+        select(
+            QuizAttempt.score_percent, Quiz.difficulty,
+            func.row_number().over(
+                partition_by=QuizAttempt.quiz_id, order_by=(QuizAttempt.created_at, QuizAttempt.id)
+            ).label("position"),
+        )
+        .join(Quiz, Quiz.id == QuizAttempt.quiz_id)
+        .where(*scope).order_by(*newest).limit(20)
+    ).all()[::-1]
     quiz_trend = [
-        QuizScorePointSchema(attempt=f"Attempt {idx}", score=attempt.score_percent)
+        QuizScorePointSchema(
+            attempt=f"Attempt {idx}", score=attempt.score_percent,
+            difficulty=attempt.difficulty, firstAttempt=attempt.position == 1,
+        )
         for idx, attempt in enumerate(recent_attempts, start=attempt_count - len(recent_attempts) + 1)
     ]
 

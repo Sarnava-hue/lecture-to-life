@@ -1,6 +1,7 @@
 "use client";
 
 import { downloadDeck } from "@/lib/deck-export";
+import CardOrganizer from "./CardOrganizer";
 
 import {pendingReviews,queueReview,syncReviews} from "@/lib/offline-reviews";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -137,7 +138,8 @@ export default function FlashcardStudio({
   const [isFlipped, setIsFlipped] = useState(false);
   const [showHint, setShowHint] = useState(false);
   const reviewed = useRef(new Set<string>());
-  const [editing, setEditing] = useState<string | null>(null);
+  const [editing, setEditing] = useState<Flashcard | null>(null);
+  const [organizing, setOrganizing] = useState(false);
   const [reviewedCount, setReviewedCount] = useState(0);
   const [sessionDone, setSessionDone] = useState(false);
 
@@ -337,7 +339,7 @@ export default function FlashcardStudio({
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
-      if (!shortcuts || event.repeat || event.metaKey || event.ctrlKey || addOpen || genOpen || sessionDone || !currentCard) {
+      if (!shortcuts || organizing || event.repeat || event.metaKey || event.ctrlKey || addOpen || genOpen || sessionDone || !currentCard) {
         return;
       }
 
@@ -366,7 +368,7 @@ export default function FlashcardStudio({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [shortcuts, addOpen, genOpen, currentCard, handleRate, isFlipped, sessionDone]);
+  }, [shortcuts, organizing, addOpen, genOpen, currentCard, handleRate, isFlipped, sessionDone]);
 
   function resetSession(nextLecture = lectureFilter, nextMastery = masteryFilter) {
     if (savingRef.current) return;
@@ -411,7 +413,7 @@ export default function FlashcardStudio({
       )
     );
     try {
-      const updated = await updateFlashcard(card.id, { [field]: nextVal });
+      const updated = await updateFlashcard(card.id, { [field]: nextVal, expectedUpdate: card.updatedAt });
       setCards((prev) =>
         prev.map((item) => (item.id === card.id ? updated : item))
       );
@@ -434,8 +436,8 @@ export default function FlashcardStudio({
     try {
       if (editing) {
         const changes = { deck:newDeck, front: newFront.trim(), back: newBack.trim(), hint: newHint.trim(), topic: newTopic.trim(), difficulty: newDifficulty };
-        const saved = mockMode ? changes : await updateFlashcard(editing, changes);
-        setCards(list => list.map(card => card.id === editing ? {...card, ...saved} : card));
+        const saved = mockMode ? changes : await updateFlashcard(editing.id, { ...changes, expectedUpdate: editing.updatedAt });
+        setCards(list => list.map(card => card.id === editing.id ? {...card, ...saved} : card));
         setEditing(null);
         setAddOpen(false);
         return;
@@ -603,6 +605,23 @@ export default function FlashcardStudio({
         </select>
         <label><input type="checkbox" checked={shortcuts} onChange={e=>setShortcuts(e.target.checked)}/> Keyboard shortcuts</label>
         {!mockMode && <>
+          <Button variant="outline" disabled={!cards.length || pending > 0 || reviewSaving}
+            onClick={() => setOrganizing(true)}>Organize cards</Button>
+          {organizing && <CardOrganizer
+            cards={cards.filter(card => (lectureFilter === "all" || card.lectureId === lectureFilter)
+              && (!deckName || (card.deck || "General") === deckName))}
+            decks={Array.from(new Set(cards.map(card => card.deck || "General")))}
+            close={() => setOrganizing(false)}
+            onSaved={(updated, destination) => {
+              const byId = new Map(updated.map(card => [card.id, card]));
+              setCards(rows => rows.map(card => byId.get(card.id) ?? card));
+              if (destination) setDeckName(destination);
+              else setPaused(Boolean(updated[0].suspended));
+              setCardSearch("");
+              setOrganizing(false);
+              resetSession(lectureFilter, "all");
+            }}
+          />}
           <label><input type="checkbox" checked={paused} onChange={e=>{setPaused(e.target.checked);resetSession();}}/> Suspended cards</label>
           <label><input type="checkbox" checked={allowOffline} onChange={e=>setAllowOffline(e.target.checked)}/> Queue offline ratings on this device</label>
           {pending>0 && <><Button variant="outline" onClick={()=>void flush()}>Sync {pending} pending</Button>
@@ -755,12 +774,12 @@ export default function FlashcardStudio({
               <div className="flex flex-wrap justify-center gap-2">
                 {!mockMode && <Button variant="ghost" size="sm" disabled={reviewSaving} onClick={async()=>{
                   try{
-                    const saved = await updateFlashcard(currentCard.id,{suspended:!currentCard.suspended});
+                    const saved = await updateFlashcard(currentCard.id,{suspended:!currentCard.suspended, expectedUpdate:currentCard.updatedAt});
                     setCards(items=>items.map(c=>c.id===saved.id?saved:c));resetSession();
                   } catch(err){setLoadError(extractApiErrorMessage(err).message);}
                 }}>{currentCard.suspended?"Resume card":"Suspend card"}</Button>}
                 <Button variant="ghost" size="sm" disabled={reviewSaving} onClick={() => {
-                  setNewDeck(currentCard.deck || "General"); setEditing(currentCard.id); setNewLectureId(currentCard.lectureId);
+                  setNewDeck(currentCard.deck || "General"); setEditing(currentCard); setNewLectureId(currentCard.lectureId);
                   setNewFront(currentCard.front); setNewBack(currentCard.back);
                   setNewHint(currentCard.hint ?? ""); setNewTopic(currentCard.topic ?? "");
                   setNewDifficulty(currentCard.difficulty ?? "Medium"); setAddOpen(true);

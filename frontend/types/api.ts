@@ -206,6 +206,7 @@ export interface CreateFlashcardRequest {
 }
 
 export interface UpdateFlashcardRequest {
+  expectedUpdate?: string;
   suspended?: boolean;
   deck?: string;
   front?: string;

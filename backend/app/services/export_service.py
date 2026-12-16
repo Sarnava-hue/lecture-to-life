@@ -6,6 +6,7 @@ import docx
 import pymupdf
 
 from app.models.study_note import StudyNote
+from app.services.pdf_runtime import pdf_operation
 
 
 def _collect_note_lines(
@@ -133,6 +134,7 @@ def note_markdown(note: StudyNote, include_personal: bool) -> str:
     return "\n\n".join(prefixes.get(kind, "") + text for kind, text in blocks)
 
 
+@pdf_operation()
 def export_note_to_pdf_bytes(
     note: StudyNote,
     lecture_title: str,

@@ -292,6 +292,7 @@ def test_delayed_recall_uses_one_pair_per_quiz(client, auth_headers, db_session_
     result = client.get("/api/v1/progress", headers=auth_headers).json()
     assert result["delayedRecall"] == {"quizzes": 1, "first": 25, "later": 75}
     assert result["totalQuizAttempts"] == 4
+    assert [item["firstAttempt"] for item in result["quizTrend"]] == [True, False, False, False]
     assert result["subjectMastery"][0]["observations"] == 1
     assert result["subjectMastery"][0]["mastery"] == 100
     assert not result["weakAreas"]

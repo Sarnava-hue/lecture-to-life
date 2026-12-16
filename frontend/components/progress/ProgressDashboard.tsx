@@ -94,6 +94,10 @@ export default function ProgressDashboard() {
   const weeklyStudy = analytics?.weeklyStudy ?? [];
   const recall = analytics?.delayedRecall;
   const quizTrend = analytics?.quizTrend ?? [];
+  const [difficulty, setDifficulty] = useState("");
+  const [firstOnly, setFirstOnly] = useState(false);
+  const visibleScores = quizTrend.filter(point =>
+    (!difficulty || point.difficulty === difficulty) && (!firstOnly || point.firstAttempt));
   const subjectMastery = analytics?.subjectMastery ?? [];
 
   const totalWeeklyMinutes = weeklyStudy.reduce(
@@ -218,15 +222,31 @@ export default function ProgressDashboard() {
                   Quiz Accuracy Trend
                 </CardTitle>
                 <CardDescription>
-                  Up to 20 recent scores, including retries. Questions and difficulty may differ.
+                  Showing {visibleScores.length} of the last {quizTrend.length} counted scores (up to 20).
+                  Difficulty is the quiz setting. Filters apply only to this chart.
                 </CardDescription>
+                {!mockMode && <div className="col-span-full flex flex-wrap items-center gap-3 text-sm">
+                  <select aria-label="Quiz trend difficulty" value={difficulty}
+                    onChange={event => setDifficulty(event.target.value)}
+                    className="h-10 rounded-lg border bg-background px-2">
+                    <option value="">All difficulties</option>
+                    {Array.from(new Set(quizTrend.map(point => point.difficulty).filter(Boolean))).map(level =>
+                      <option key={level}>{level}</option>)}
+                  </select>
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" checked={firstOnly} onChange={event => setFirstOnly(event.target.checked)} />
+                    First counted attempt per quiz
+                  </label>
+                </div>}
               </CardHeader>
 
               <CardContent className="px-5">
                 <div className="h-72 w-full">
-                  {isClient ? (
+                  {!visibleScores.length ? (
+                    <p role="status" className="py-6 text-sm text-muted-foreground">No matching scores in the recent attempts.</p>
+                  ) : isClient ? (
                     <ResponsiveContainer width="100%" height="100%">
-                      <AreaChart data={quizTrend}>
+                      <AreaChart data={visibleScores}>
                         <CartesianGrid strokeDasharray="3 3" opacity={0.25} />
                         <XAxis dataKey="attempt" fontSize={12} />
                         <YAxis domain={[0, 100]} fontSize={12} />
@@ -250,7 +270,8 @@ export default function ProgressDashboard() {
                   <summary className="cursor-pointer font-medium">Read chart values</summary>
                   <ul className="mt-2 space-y-1">
                     {weeklyStudy.map(day => <li key={day.day}>{day.day} · {day.minutes} minutes · {day.cards} cards</li>)}
-                    {quizTrend.map(point => <li key={point.attempt}>{point.attempt} · {point.score}%</li>)}
+                    {visibleScores.map(point => <li key={point.attempt}>{point.attempt} · {point.score}%
+                      {point.difficulty && ` · ${point.difficulty} · ${point.firstAttempt ? "First" : "Retry"}`}</li>)}
                   </ul>
                 </details>
               </CardContent>

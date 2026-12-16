@@ -17,6 +17,7 @@ from app.models.practice import RecallObservation
 from app.models.quiz import Quiz, QuizAttempt, QuizQuestion
 from app.models.user import User
 from app.services.assessment import matches_answer, normalize
+from app.services.diagram_sources import masks_for
 from app.services.quiz_scope import available_quiz
 
 router = APIRouter(prefix="/api/v1/recall", tags=["Delayed recall"])
@@ -25,6 +26,7 @@ Database = Annotated[Session, Depends(get_db)]
 
 
 class Answer(BaseModel):
+    panel: int = Field(default=0, ge=0, le=5000)
     kind: Literal["diagram", "text"]
     index: int = Field(ge=0, lt=50)
     prompt: str = Field(max_length=180)
@@ -42,16 +44,15 @@ def record(lecture_id: int, payload: Answer, user: Owner, db: Database):
     )
     if not doc:
         raise HTTPException(404, "Lecture unavailable.")
-    if (
-        len(doc.diagram_masks or []) <= payload.index
-        or doc.diagram_masks[payload.index]["prompt"] != payload.prompt
-    ):
+    masks = masks_for(doc.diagram_masks, payload.panel)
+    if len(masks) <= payload.index or masks[payload.index]["prompt"] != payload.prompt:
         raise HTTPException(409, "Refresh the diagram before answering.")
-    expected = doc.diagram_masks[payload.index]["answer"]
+    expected = masks[payload.index]["answer"]
     if not payload.answer.strip():
         raise HTTPException(422, "Type an answer first.")
     correct = matches_answer("short_answer", payload.answer, expected)
-    item = hashlib.sha256((payload.prompt + "\0" + expected).encode()).hexdigest()
+    prefix = f"{payload.panel}\0" if payload.panel else ""
+    item = hashlib.sha256((prefix + payload.prompt + "\0" + expected).encode()).hexdigest()
     db.add(
         RecallObservation(
             user_id=user.id, document_id=doc.id, kind=payload.kind, item=item, correct=correct

@@ -14,6 +14,7 @@ import {
   Search,
 } from "lucide-react";
 import ConceptMap from "@/components/lectures/ConceptMap";
+import { recordingTime } from "@/lib/recording";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -55,11 +56,13 @@ const EXPLANATION_LEVELS: ExplanationLevel[] = [
 ];
 
 export interface LectureDetailTabsProps {
+  onSeek?: (time: number) => void;
   lecture: Lecture;
   flashcards: Flashcard[];
 }
 
 export default function LectureDetailTabs({
+  onSeek,
   lecture,
   flashcards,
 }: LectureDetailTabsProps) {
@@ -437,7 +440,11 @@ export default function LectureDetailTabs({
                     <h3 className="font-semibold text-foreground">
                       {segment.label}
                     </h3>
-                    <Badge variant="secondary">{segment.reference}</Badge>
+                    {onSeek && recordingTime(segment.reference) !== undefined ? (
+                      <Button size="sm" variant="outline" onClick={() => onSeek(recordingTime(segment.reference)!)}>
+                        Jump to {segment.reference}
+                      </Button>
+                    ) : <Badge variant="secondary">{segment.reference}</Badge>}
                   </div>
                   <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-muted-foreground">
                     {segment.text}

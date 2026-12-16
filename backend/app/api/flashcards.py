@@ -19,6 +19,7 @@ from app.schemas.study import (
     FlashcardMastery,
     FlashcardResponse,
     GenerateFlashcardsRequest,
+    OrganizeCardsRequest,
     ReviewFlashcardRequest,
     UpdateFlashcardRequest,
 )
@@ -236,6 +237,8 @@ def update_flashcard(
         )
 
     card, doc = row
+    if payload.expected_update and payload.expected_update != format_uploaded_at(card.updated_at):
+        raise HTTPException(409, "This card changed. Reload before editing it again.")
     if payload.deck is not None:
         card.deck = payload.deck.strip() or "General"
     if payload.suspended is not None:
@@ -267,6 +270,45 @@ def update_flashcard(
     db.commit()
     db.refresh(card)
     return _to_flashcard_response(card, doc)
+
+
+@router.post("/decks/organize", response_model=dict[str, str])
+def organize_cards(
+    payload: OrganizeCardsRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Apply one operation to an explicit selection and return the new card versions."""
+    if (payload.action == "move") != (payload.destination is not None):
+        raise HTTPException(422, "Supply a destination only when moving cards.")
+    ids = [int(key) for key in payload.versions]
+    cards = db.scalars(
+        select(Flashcard)
+        .join(Document, Document.id == Flashcard.document_id)
+        .where(
+            Flashcard.id.in_(ids), Flashcard.user_id == current_user.id,
+            Document.user_id == current_user.id, Document.is_archived.is_(False),
+        )
+        .order_by(Flashcard.id)
+        .with_for_update(of=Flashcard)
+    ).all()
+    if len(cards) != len(ids):
+        raise HTTPException(404, "One or more cards are unavailable. Reload before retrying.")
+    for card in cards:
+        if payload.versions[str(card.id)] != format_uploaded_at(card.updated_at):
+            raise HTTPException(409, "A selected card changed. Reload and select the cards again.")
+    # Stamp the entire batch explicitly so the client and database see the same versions.
+    updated_at = datetime.now(timezone.utc)
+    for card in cards:
+        card.updated_at = updated_at
+        if payload.destination is not None:
+            card.deck = payload.destination
+        else:
+            card.suspended = payload.action == "suspend"
+    db.flush()
+    versions = {str(card.id): format_uploaded_at(card.updated_at) for card in cards}
+    db.commit()
+    return versions
 
 
 @router.post("/{flashcard_id}/review", response_model=FlashcardResponse)

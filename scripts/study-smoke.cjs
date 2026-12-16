@@ -104,6 +104,16 @@ const { chromium } = require("playwright-core");
     await page.keyboard.press("3");
     await rated;
     await button("Reveal Answer").waitFor();
+    await button("Organize cards").click();
+    await button("Select all").click();
+    await page.getByLabel("Destination deck").fill("Rainfall revision");
+    await button("Move selected").click();
+    await page.getByRole("dialog").waitFor({state:"hidden"});
+    assert.equal(await page.getByLabel("Named deck").inputValue(), "Rainfall revision");
+    await page.reload();
+    await page.getByLabel("Named deck").selectOption({label:"Rainfall revision"});
+    await button("Reveal Answer").waitFor();
+    console.log("Deck change persisted after reload");
     await go("/lectures/" + id);
     await page.getByText(/Share selected passages/).click();
     await page.getByLabel("Include the lecture summary").check();
@@ -137,6 +147,10 @@ const { chromium } = require("playwright-core");
     console.log("Card review and preservation after reprocessing passed");
     await go("/progress");
     await page.getByText("Recall after a day").waitFor();
+    await page.getByLabel("Quiz trend difficulty").selectOption({index:1});
+    await page.getByLabel("First counted attempt per quiz").check();
+    await page.getByText("Read chart values").click();
+    await page.getByText(/Attempt 1 .*First/).waitFor();
     await go("/settings");
     await page.getByRole("tab", {name: /security & sessions/i}).click();
     const download = page.waitForEvent("download");
@@ -226,6 +240,70 @@ const { chromium } = require("playwright-core");
     await button("Check 1").click();
     await page.getByText("Correct. Rectangle").waitFor();
     console.log("Recovery from unreadable image, transcript and saved diagram practice passed");
+    const fixture = await browser.newPage();
+    await fixture.setContent(`
+      <section style="break-after:page">Evaporation transfers water from a lake to the atmosphere.</section>
+      <section>Infiltration carries water from the surface into the soil.</section>
+    `);
+    const pdf = await fixture.pdf({format:"A4"});
+    await fixture.close();
+    await go("/lectures/upload");
+    await page.locator("input[type=file]").setInputFiles({
+      name:"Water cycle diagrams.pdf", mimeType:"application/pdf", buffer:pdf,
+    });
+    await button("Start Processing").click();
+    await page.getByText("Open study session").first().click({timeout:60000});
+    await button("Preview").click();
+    await button("Practice diagrams").click();
+    const panel = page.getByLabel("Practice page or figure");
+    await panel.selectOption("1");
+    await button("Add practice label").click();
+    await page.getByLabel("Text prompt").fill("How does water enter soil?");
+    await page.getByLabel("Hidden answer").fill("Infiltration");
+    await button("Save label").click();
+    await button("Reveal 1").waitFor();
+    await panel.selectOption("0");
+    await button("Add practice label").waitFor();
+    assert.equal(await button("Reveal 1").count(), 0);
+    await page.reload();
+    await button("Preview").click();
+    await button("Practice diagrams").click();
+    await button("Reveal 1").click();
+    await page.getByText("Infiltration",{exact:true}).first().waitFor();
+    assert.equal(await panel.inputValue(), "1");
+    console.log("PDF masks stayed on the right page after switching pages and reloading");
+    // A six-second silent PCM recording keeps this check independent of transcription services.
+    const samples = 8000 * 6;
+    const wave = Buffer.alloc(44 + samples * 2);
+    wave.write("RIFF");
+    wave.writeUInt32LE(wave.length - 8, 4);
+    wave.write("WAVEfmt ", 8);
+    wave.writeUInt32LE(16, 16);
+    wave.writeUInt16LE(1, 20);
+    wave.writeUInt16LE(1, 22);
+    wave.writeUInt32LE(8000, 24);
+    wave.writeUInt32LE(16000, 28);
+    wave.writeUInt16LE(2, 32);
+    wave.writeUInt16LE(16, 34);
+    wave.write("data", 36);
+    wave.writeUInt32LE(samples * 2, 40);
+    await go("/lectures/upload");
+    await page.locator("input[type=file]").setInputFiles({name:"Rain.wav", mimeType:"audio/wav", buffer:wave});
+    await button("Start Processing").click();
+    await button("Retry").waitFor({timeout: 60000});
+    await page.getByRole("link", {name:"Open lecture or provide a transcript"}).click();
+    await page.getByText(/Supply a transcript/).click();
+    await page.getByLabel("Import captions").setInputFiles(
+      require("node:path").join(__dirname,"../examples/water-cycle/rain.vtt")
+    );
+    await page.waitForFunction(() => document.querySelector("textarea[name=transcript]")?.value.includes("00:02.250"));
+    await button("Process transcript").click();
+    await page.locator("#summary-level").waitFor({timeout:60000});
+    await page.reload();
+    await page.getByRole("tab", {name:/Transcript/}).click();
+    await button(/Jump to 00:02.250/).click();
+    await page.waitForFunction(() => Math.abs(document.querySelector("audio")?.currentTime - 2.25) < 0.05);
+    console.log("Caption import and authenticated audio seek passed");
     assert.deepEqual(errors, []);
     console.log("Mobile width and browser error checks passed");
   } catch (error) {
