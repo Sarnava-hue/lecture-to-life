@@ -44,6 +44,7 @@ import { Input } from "@/components/ui/input";
 import { extractApiErrorMessage, isMockModeEnabled } from "@/lib/api-client";
 import { lecturesData } from "@/lib/mock-data";
 import { deleteLecture, fetchLectures } from "@/lib/services/study-service";
+import LibraryViews, { matchesLibraryQuery, useLibraryQuery } from "./LibraryViews";
 import type { Lecture, LectureSourceType, LectureStatus } from "@/types/study";
 
 const statusLabel: Record<LectureStatus, string> = {
@@ -88,7 +89,7 @@ export default function LectureLibrary() {
   );
   const [loading, setLoading] = useState(!mockMode);
   const [loadError, setLoadError] = useState("");
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useLibraryQuery();
   const [selectedSubject, setSelectedSubject] = useState("All");
   const [deleteTarget, setDeleteTarget] = useState<Lecture | null>(null);
   const [previewTarget, setPreviewTarget] = useState<Lecture | null>(null);
@@ -150,12 +151,7 @@ export default function LectureLibrary() {
     return lectures.filter((lecture) => {
       const matchesSubject =
         selectedSubject === "All" || lecture.subject === selectedSubject;
-      const matchesQuery =
-        !normalized ||
-        lecture.title.toLowerCase().includes(normalized) ||
-        lecture.subject.toLowerCase().includes(normalized) ||
-        lecture.summary.toLowerCase().includes(normalized) ||
-        (lecture.tags ?? []).some((t) => t.toLowerCase().includes(normalized));
+      const matchesQuery = matchesLibraryQuery(lecture, normalized);
       return matchesSubject && matchesQuery;
     });
   }, [lectures, searchQuery, selectedSubject]);
@@ -180,10 +176,8 @@ export default function LectureLibrary() {
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-3xl font-bold text-foreground">My Lectures</h1>
-          <p className="mt-1.5 text-muted-foreground">
-            Open a study session or <Link href="/materials" className="underline">organize and restore files</Link>.
-          </p>
+          <h1 className="text-3xl font-bold text-foreground">Library</h1>
+          <p className="mt-1.5 text-muted-foreground">Choose a lecture to open your notes and practice tools.</p>
         </div>
 
         <Button
@@ -197,6 +191,7 @@ export default function LectureLibrary() {
         </Button>
       </div>
 
+      <LibraryViews organize={false} query={searchQuery} />
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div className="relative w-full md:max-w-sm">
           <Search

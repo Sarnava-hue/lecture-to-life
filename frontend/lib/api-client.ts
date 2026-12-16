@@ -54,7 +54,11 @@ export function workspaceKey(name: string) {
   return "ltl-work:" + localStorage.getItem(SESSION_MARKER) + ":" + name;
 }
 
+// Searches stay in memory unless the student explicitly saves them in this tab.
+export const workspaceSearches = new Map<string, string>();
+
 function clearWorkspaceData() {
+  workspaceSearches.clear();
   for (const storage of [localStorage, sessionStorage]) {
     for (const key of Object.keys(storage)) if (key.startsWith("ltl-work:")) storage.removeItem(key);
   }

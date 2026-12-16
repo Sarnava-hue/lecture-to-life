@@ -14,6 +14,7 @@ An original, fictional lesson pack for exercising Lecture-to-Life without studen
 
 7. In Flashcards, select the first lecture and choose **Organize cards**. Move two cards to a deck named Rainfall. Review one and suspend the other. Move both to a new deck and verify that the review date and suspension stay in place.
 8. Place [basin.png](basin.png) in a Word document or PowerPoint slide. Upload the file, open **Preview → Practice diagrams** and label the embedded figure. Export the same material to PDF to practice with the complete page layout.
-9. [rain.vtt](rain.vtt) supplies three timed captions for a six-second recording. The [browser check](../../scripts/study-smoke.cjs) creates silent audio, imports this file and checks that selecting the second caption seeks to 2.25 seconds.
+9. [rain.vtt](rain.vtt) supplies three timed captions for a six-second recording. The [browser check](../../scripts/study-smoke.cjs) creates silent audio, attaches this file at upload, opens the transcript editor and checks that selecting the second caption seeks to 2.25 seconds.
+10. In **Library → Organize**, open **Subjects, Courses & Folders**. Create Science at the root, then Week one inside Science. Select the numbered lectures, choose Science / Week one, and click **Move selected**. Switch to Study to open them. Archiving a lecture revokes any live reading links.
 
 The API checks in [test_course_workflows.py](../../backend/tests/test_course_workflows.py) use these same files. Synthetic checks can verify behavior and expected answers. A claim about learning gains needs student outcomes and consent.

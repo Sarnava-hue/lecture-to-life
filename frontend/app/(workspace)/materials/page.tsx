@@ -38,7 +38,11 @@ import {
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { extractApiErrorMessage, isMockModeEnabled } from "@/lib/api-client";
+import LibraryViews, { folderPath, matchesLibraryQuery, useLibraryQuery } from "@/components/lectures/LibraryViews";
 import {
+  changeFolder,
+  deleteFolder,
+  organizeMaterials,
   createCourse,
   createFolder,
   createSubject,
@@ -112,7 +116,11 @@ export default function MaterialsPage() {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useLibraryQuery();
+  const [selection, setSelection] = useState<Record<string, string>>({});
+  const [destination, setDestination] = useState("");
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchStatus, setBatchStatus] = useState("");
   const [showArchive, setShowArchive] = useState(false);
   const [typeFilter, setTypeFilter] = useState("all");
   const [subjectFilter, setSubjectFilter] = useState("all");
@@ -140,6 +148,10 @@ export default function MaterialsPage() {
   const [newCourseCode, setNewCourseCode] = useState("");
   const [newCourseSubjectId, setNewCourseSubjectId] = useState("");
   const [newFolderName, setNewFolderName] = useState("");
+  const [parentId, setParentId] = useState("");
+  const [editingFolder, setEditingFolder] = useState("");
+  const [folderError, setFolderError] = useState("");
+  const [folderBusy, setFolderBusy] = useState(false);
 
   const loadWorkspace = useCallback(async () => {
     setLoading(true);
@@ -236,15 +248,10 @@ export default function MaterialsPage() {
       const matchesCourse =
         courseFilter === "all" || item.courseId === courseFilter;
       const matchesFolder =
-        folderFilter === "all" || item.folderId === folderFilter;
+        folderFilter === "all" || (item.folderId || "root") === folderFilter;
       const matchesTag =
         tagFilter === "all" || (item.tags ?? []).includes(tagFilter);
-      const matchesQuery =
-        !normalized ||
-        item.title.toLowerCase().includes(normalized) ||
-        item.subject.toLowerCase().includes(normalized) ||
-        (item.filename ?? "").toLowerCase().includes(normalized) ||
-        (item.tags ?? []).some((t) => t.toLowerCase().includes(normalized));
+      const matchesQuery = matchesLibraryQuery(item, normalized);
       return (
         matchesType &&
         matchesSubject &&
@@ -264,6 +271,24 @@ export default function MaterialsPage() {
     tagFilter,
     typeFilter,
   ]);
+
+  const selected = filtered.filter(item => selection[item.id]);
+  async function applyBatch(action: "archive" | "restore" | "move") {
+    if (batchBusy || !selected.length || selected.length > 200) return;
+    if (action === "archive" && !window.confirm(`Archive ${selected.length} materials? Shared links will be revoked permanently.`)) return;
+    setBatchBusy(true);
+    setError("");
+    setBatchStatus("");
+    try {
+      const versions = Object.fromEntries(selected.map(item => [item.id, selection[item.id]]));
+      await organizeMaterials(versions, action, action === "move" ? Number(destination) || null : undefined);
+      setSelection({});
+      setBatchStatus(`Updated ${selected.length} ${selected.length === 1 ? "material" : "materials"}.`);
+      await loadWorkspace();
+    } catch (err) {
+      setError(extractApiErrorMessage(err).message);
+    } finally { setBatchBusy(false); }
+  }
 
   function openEditDialog(item: Lecture) {
     setEditTarget(item);
@@ -354,18 +379,26 @@ export default function MaterialsPage() {
     }
   }
 
+  function editFolder(folder?: FolderItem) {
+    setFolderError("");
+    setEditingFolder(folder?.id ?? "");
+    setNewFolderName(folder?.name ?? "");
+    setParentId(folder?.parentId ?? "");
+  }
+
   async function handleCreateFolder(e: FormEvent) {
     e.preventDefault();
-    if (!newFolderName.trim()) {
-      return;
-    }
+    if (!newFolderName.trim() || folderBusy) return;
+    setFolderBusy(true);
     try {
-      const created = await createFolder({ name: newFolderName.trim() });
-      setFolders((prev) => [...prev, created]);
-      setNewFolderName("");
+      const name = newFolderName.trim();
+      if (editingFolder) await changeFolder(editingFolder, name, Number(parentId) || null);
+      else await createFolder({ name, parentId: Number(parentId) || null });
+      editFolder();
+      await loadWorkspace();
     } catch (err) {
-      setError(extractApiErrorMessage(err).message);
-    }
+      setFolderError(extractApiErrorMessage(err).message);
+    } finally { setFolderBusy(false); }
   }
 
   async function handleDownload(item: Lecture) {
@@ -413,9 +446,9 @@ export default function MaterialsPage() {
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-3xl font-bold text-foreground">Study Materials</h1>
+          <h1 className="text-3xl font-bold text-foreground">Library</h1>
           <p className="mt-1.5 text-muted-foreground">
-            Organize your lecture files or <Link href="/lectures" className="underline">switch to study sessions</Link>.
+            Organize files by subject, course, folder or tag.
           </p>
         </div>
 
@@ -443,6 +476,7 @@ export default function MaterialsPage() {
         </div>
       </div>
 
+      <LibraryViews organize query={query} />
       <div className="space-y-3 rounded-2xl border border-border bg-card p-4 shadow-xs">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="relative w-full lg:max-w-sm">
@@ -525,9 +559,10 @@ export default function MaterialsPage() {
               className="h-8 rounded-lg border border-border bg-background px-2.5 text-xs"
             >
               <option value="all">All Folders</option>
+              <option value="root">Root library</option>
               {folders.map((f) => (
                 <option key={f.id} value={f.id}>
-                  {f.name} ({f.lectureCount})
+                  {folderPath(folders, f.id)} ({f.lectureCount})
                 </option>
               ))}
             </select>
@@ -549,6 +584,7 @@ export default function MaterialsPage() {
         )}
       </div>
 
+      <span className="text-sm" role="status">{batchStatus}</span>
       {error && (
         <div
           role="alert"
@@ -589,10 +625,38 @@ export default function MaterialsPage() {
         </Card>
       ) : (
         <div className="space-y-3">
+          {!mockMode && <fieldset disabled={batchBusy} className="flex flex-wrap items-center gap-2 text-sm">
+            <Button variant="outline" size="sm" onClick={() => setSelection(selected.length ? {} :
+              Object.fromEntries(filtered.slice(0,200).map(item => [item.id, item.updatedAt ?? ""])))}>
+              {selected.length ? "Clear selection" : filtered.length > 200 ? "Select first 200" : "Select all"}
+            </Button>
+            {!!selected.length && <>
+              <span>{selected.length} visible selected</span>
+              <select aria-label="Destination folder" value={destination}
+                className="h-9 max-w-full rounded-lg border bg-background px-2"
+                onChange={event => setDestination(event.target.value)}>
+                <option value="">Choose folder</option>
+                <option value="root">Root library</option>
+                {folders.map(folder => <option value={folder.id} key={folder.id}>{folderPath(folders, folder.id)}</option>)}
+              </select>
+              <Button size="sm" disabled={!destination} onClick={() => void applyBatch("move")}>Move selected</Button>
+              <Button variant="outline" size="sm" onClick={() => void applyBatch(showArchive ? "restore" : "archive")}>
+                {showArchive ? "Restore selected" : "Archive selected"}
+              </Button>
+            </>}
+          </fieldset>}
           {filtered.map((item) => (
             <Card key={item.id} className="rounded-2xl py-4 shadow-xs">
               <CardContent className="flex flex-col justify-between gap-4 px-5 lg:flex-row lg:items-center">
                 <div className="flex min-w-0 items-start gap-3.5">
+                  {!mockMode && <input type="checkbox" aria-label={`Select ${item.title}`} className="mt-3 size-4 shrink-0"
+                    disabled={batchBusy || !item.updatedAt || (!selection[item.id] && selected.length >= 200)}
+                    checked={Boolean(selection[item.id])} onChange={event => {
+                      const next = {...selection};
+                      if (event.target.checked && item.updatedAt) next[item.id] = item.updatedAt;
+                      else delete next[item.id];
+                      setSelection(next);
+                    }} />}
                   <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
                     {renderSourceIcon(item.sourceType)}
                   </div>
@@ -645,7 +709,7 @@ export default function MaterialsPage() {
                       {item.folderName && (
                         <span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5">
                           <Folder size={11} />
-                          {item.folderName}
+                          {folderPath(folders, item.folderId ?? "") || item.folderName}
                         </span>
                       )}
                       {(item.tags ?? []).map((tagName) => (
@@ -862,7 +926,7 @@ export default function MaterialsPage() {
                   <option value="">Root library</option>
                   {folders.filter(f => !editSubjectId || !f.subjectId || f.subjectId === editSubjectId).map((f) => (
                     <option key={f.id} value={f.id}>
-                      {f.name}
+                      {folderPath(folders, f.id)}
                     </option>
                   ))}
                 </select>
@@ -898,11 +962,11 @@ export default function MaterialsPage() {
       </Dialog>
 
       <Dialog open={orgModalOpen} onOpenChange={setOrgModalOpen}>
-        <DialogContent className="sm:max-w-2xl">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl">
           <DialogHeader>
             <DialogTitle>Subjects, Courses &amp; Folders</DialogTitle>
             <DialogDescription>
-              Create academic containers to keep your lecture library organized.
+              Add a subject or course, or select a folder to rename or move it.
             </DialogDescription>
           </DialogHeader>
 
@@ -995,16 +1059,38 @@ export default function MaterialsPage() {
                 <CardTitle className="text-sm">Folders</CardTitle>
               </CardHeader>
               <CardContent className="space-y-3 px-4">
-                <form onSubmit={handleCreateFolder} className="flex gap-1.5">
+                <form onSubmit={handleCreateFolder} className="space-y-2">
                   <Input
                     value={newFolderName}
+                    aria-label="Folder name" maxLength={120}
                     onChange={(e) => setNewFolderName(e.target.value)}
                     placeholder="New folder"
                     className="h-8 text-xs"
                   />
-                  <Button type="submit" size="icon-sm" aria-label="Add folder">
-                    <Plus size={14} />
+                  <select aria-label="Parent folder" value={parentId} onChange={event => setParentId(event.target.value)}
+                    className="h-9 w-full rounded-lg border bg-background px-2">
+                    <option value="">Root library</option>
+                    {folders.filter(f => f.id !== editingFolder).map(f =>
+                      <option key={f.id} value={f.id}>{folderPath(folders, f.id)}</option>)}
+                  </select>
+                  <Button type="submit" disabled={folderBusy || !newFolderName.trim()} size="sm">
+                    {editingFolder ? "Save folder" : "Add folder"}
                   </Button>
+                  {editingFolder && <Button type="button" variant="ghost" size="sm" onClick={() => editFolder()}>Cancel</Button>}
+                  {editingFolder && <Button type="button" variant="outline" size="sm" disabled={folderBusy}
+                    onClick={async () => {
+                      if (!window.confirm("Delete this empty folder?")) return;
+                      setFolderBusy(true);
+                      try {
+                        await deleteFolder(editingFolder);
+                        if (folderFilter === editingFolder) setFolderFilter("all");
+                        if (destination === editingFolder) setDestination("");
+                        editFolder();
+                        await loadWorkspace();
+                      } catch (err) { setFolderError(extractApiErrorMessage(err).message); }
+                      finally { setFolderBusy(false); }
+                    }}>Delete empty folder</Button>}
+                  {folderError && <p role="alert" className="text-sm">{folderError}</p>}
                 </form>
                 <div className="max-h-40 space-y-1 overflow-y-auto text-xs">
                   {folders.map((f) => (
@@ -1012,7 +1098,8 @@ export default function MaterialsPage() {
                       key={f.id}
                       className="flex items-center justify-between rounded bg-muted/40 px-2 py-1"
                     >
-                      <span className="truncate">{f.name}</span>
+                      <button type="button" className="min-h-8 text-left wrap-anywhere hover:underline" disabled={folderBusy}
+                        onClick={() => editFolder(f)}>{folderPath(folders, f.id)}</button>
                       <Badge variant="secondary">{f.lectureCount}</Badge>
                     </div>
                   ))}

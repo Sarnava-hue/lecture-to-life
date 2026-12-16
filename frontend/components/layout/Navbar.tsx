@@ -84,9 +84,9 @@ interface SearchLectureItem {
 
 const quickJumpLinks = [
   { label: "Dashboard overview", href: "/dashboard", category: "Workspace" },
-  { label: "My Lectures", href: "/lectures", category: "Workspace" },
+  { label: "Library · Study lectures", href: "/lectures", category: "Workspace" },
   { label: "Upload a new lecture", href: "/lectures/upload", category: "Action" },
-  { label: "Study Materials library", href: "/materials", category: "Workspace" },
+  { label: "Library · Organize materials", href: "/materials", category: "Workspace" },
   { label: "AI Study Notes", href: "/notes", category: "Study" },
   { label: "Review flashcards", href: "/flashcards", category: "Study" },
   { label: "Take a quiz", href: "/quizzes", category: "Study" },

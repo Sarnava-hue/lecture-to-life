@@ -7,13 +7,12 @@ vi.mock("next/navigation", () => ({
 }));
 
 describe("Sidebar", () => {
-  it("renders all 11 primary workspace navigation routes", () => {
+  it("offers a single library entry alongside the study tools", () => {
     render(<Sidebar />);
 
     const expectedRoutes = [
       ["Dashboard", "/dashboard"],
-      ["My Lectures", "/lectures"],
-      ["Study Materials", "/materials"],
+      ["Library", "/lectures"],
       ["AI Notes", "/notes"],
       ["Flashcards", "/flashcards"],
       ["Quizzes", "/quizzes"],

@@ -57,6 +57,7 @@ type ItemStatus =
   | "error";
 
 interface QueuedFileItem {
+  captions?: File;
   localId: string;
   file: File;
   title: string;
@@ -223,9 +224,6 @@ export default function LectureUploader() {
     if (selectedFile.size === 0) {
       return `"${selectedFile.name}" is empty.`;
     }
-    if (capabilities && !capabilities.cloud && !capabilities.speech && /\.(wav|mp3|m4a)$/i.test(selectedFile.name)) {
-      return "Speech recognition is unavailable. Upload a text transcript instead.";
-    }
     if (selectedFile.size > (capabilities ? capabilities.maxMB * 1024 * 1024 : MAX_FILE_SIZE)) {
       return `"${selectedFile.name}" exceeds the ${capabilities?.maxMB ?? 100} MB limit.`;
     }
@@ -353,6 +351,7 @@ export default function LectureUploader() {
           tags: parsedTags,
           allowDuplicate,
           uploadKey: item.localId,
+          captions: item.captions,
         },
         {
           signal: controller.signal,
@@ -430,6 +429,11 @@ export default function LectureUploader() {
     }
 
     const pending = queue.filter((item) => item.status === "idle");
+    if (capabilities && !capabilities.speech && !capabilities.cloud &&
+        pending.some(item => /\.(wav|mp3|m4a)$/i.test(item.file.name) && !item.captions)) {
+      setValidationError("Attach captions or a text transcript to each audio file. Automatic speech recognition is unavailable.");
+      return;
+    }
     const scheduled = batch.current;
     pending.forEach(item => scheduled.add(item.localId));
     async function consumeQueue() {
@@ -724,6 +728,24 @@ export default function LectureUploader() {
                             }
                             placeholder="e.g. Neural Networks Basics"
                           />
+                          {/\.(wav|mp3|m4a|mp4|mov|webm)$/i.test(item.file.name) && (
+                            <label className="mt-2 block text-xs">
+                              Attach UTF-8 captions (.vtt, .srt) or a transcript (.txt) to use instead of automatic extraction.
+                              <input type="file" aria-label={`Attach transcript to ${item.file.name}`}
+                                accept=".vtt,.srt,.txt" className="mt-2 block max-w-full"
+                                onChange={event => {
+                                  const captions = event.target.files?.[0];
+                                  if (captions && (captions.size === 0 || captions.size > 8_000_000)) {
+                                    event.target.value = "";
+                                    updateItem(item.localId, {captions: undefined});
+                                    setValidationError("Choose a nonempty transcript up to 8 MB.");
+                                  } else {
+                                    updateItem(item.localId, {captions});
+                                    setValidationError("");
+                                  }
+                                }} />
+                            </label>
+                          )}
                         </div>
                       )}
 

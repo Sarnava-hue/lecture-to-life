@@ -1,7 +1,7 @@
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import (
     APIRouter,
@@ -19,7 +19,7 @@ from fastapi import (
 )
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session, defer, selectinload
 
 from app.core.config import settings
@@ -46,6 +46,7 @@ from app.schemas.document import (
     UpdateLectureRequest,
     UploadLectureResponse,
     document_to_lecture_response,
+    format_uploaded_at,
     normalize_lecture_status,
     processing_job_to_response,
 )
@@ -364,10 +365,30 @@ async def upload_lecture(
     tags: str = Form(default=""),
     allow_duplicate: bool = Form(default=False),
     upload_key: str | None = Form(default=None, min_length=8, max_length=80),
+    captions: UploadFile | None = File(default=None),
 ):
     """Upload a lecture material, detect duplicates, link organization metadata, and process."""
     enforce_study_budget(request, current_user.id)
     spec = validate_upload_metadata(file)
+    supplied = None
+    if captions is not None:
+        if spec.source_type not in {"video", "audio"}:
+            raise HTTPException(422, "Attach captions only to a recording.")
+        raw = await captions.read(8_000_001)
+        if len(raw) > 8_000_000:
+            raise HTTPException(413, "Caption file exceeds 8 MB.")
+        try:
+            supplied = raw.decode("utf-8-sig").strip()
+        except UnicodeDecodeError as exc:
+            raise HTTPException(422, "Save captions as UTF-8 text before importing.") from exc
+        if not supplied or "\x00" in supplied or len(supplied) > settings.MAX_EXTRACTED_CHARS:
+            raise HTTPException(422, "Check the caption length and text encoding.")
+        try:
+            parsed = caption_segments(supplied, 0)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        if parsed is None and not (captions.filename or "").lower().endswith(".txt"):
+            raise HTTPException(422, "Provide timed SRT or WebVTT captions or a plain .txt transcript.")
     parsed_targets = _parse_targets(targets)
     parsed_tag_names = _parse_tags_input(tags)
 
@@ -394,8 +415,8 @@ async def upload_lecture(
                                                     Document.upload_key == upload_key))
         if existing:
             destination.unlink(missing_ok=True)
-            if existing.file_hash != file_hash:
-                raise HTTPException(409, "This upload key already belongs to another file.")
+            if existing.file_hash != file_hash or (supplied and supplied != existing.transcript_override):
+                raise HTTPException(409, "This upload key already belongs to another file or transcript.")
             job = _get_latest_jobs_map(db, [existing.id]).get(existing.id)
             return UploadLectureResponse(lecture_id=str(existing.id), status=normalize_lecture_status(existing.status),
                                          job_id=str(job.id) if job else None, message="Upload already accepted.")
@@ -447,6 +468,7 @@ async def upload_lecture(
 
     document = Document(
         upload_key=upload_key,
+        transcript_override=supplied,
         user_id=current_user.id,
         title=resolved_title[:255],
         subject=resolved_subject[:150],
@@ -904,6 +926,57 @@ def regenerate_lecture_mind_map(
         quiz_count=quiz_counts.get(document.id, 0),
         latest_job=latest_jobs.get(document.id),
     )
+
+
+class LibraryBatch(BaseModel):
+    action: Literal["move", "archive", "restore"]
+    versions: dict[
+        Annotated[str, Field(pattern=r"^[1-9][0-9]{0,9}$")],
+        Annotated[str, Field(min_length=1, max_length=64)],
+    ] = Field(min_length=1, max_length=200)
+    folder_id: int | None = Field(default=None, alias="folderId", ge=1)
+
+
+@router.post("/library/batch", status_code=status.HTTP_204_NO_CONTENT)
+def organize_library(
+    payload: LibraryBatch,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Check every selected material before moving, archiving or restoring any of them."""
+    ids = [int(key) for key in payload.versions]
+    if (payload.action == "move") != ("folder_id" in payload.model_fields_set):
+        raise HTTPException(422, "Choose a destination only for a move. Use null for the library root.")
+    folder = None
+    if payload.folder_id is not None:
+        folder = db.scalar(select(Folder).where(
+            Folder.id == payload.folder_id, Folder.user_id == current_user.id
+        ).with_for_update())
+        if folder is None:
+            raise HTTPException(404, "Destination folder unavailable.")
+    rows = db.execute(
+        select(Document.id, Document.updated_at, Document.is_archived, Document.subject_id)
+        .where(Document.id.in_(ids), Document.user_id == current_user.id)
+        .order_by(Document.id).with_for_update()
+    ).all()
+    if len(rows) != len(ids):
+        raise HTTPException(404, "Some materials are no longer available.")
+    for row in rows:
+        if format_uploaded_at(row.updated_at) != payload.versions[str(row.id)]:
+            raise HTTPException(409, "The selection changed. Refresh the library before retrying.")
+        if payload.action != "move" and row.is_archived != (payload.action == "restore"):
+            raise HTTPException(409, "A material's archive status changed. Refresh the library.")
+        if folder and folder.subject_id and folder.subject_id != row.subject_id:
+            raise HTTPException(409, "Select materials from the destination folder's subject.")
+    change = ({"folder_id": payload.folder_id} if payload.action == "move"
+              else {"is_archived": payload.action == "archive"})
+    db.execute(update(Document).where(
+        Document.id.in_(ids), Document.user_id == current_user.id
+    ).values(**change))
+    if payload.action == "archive":
+        db.execute(StudyShare.__table__.delete().where(StudyShare.document_id.in_(ids)))
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.get("/{lecture_id}/diagram/panels")

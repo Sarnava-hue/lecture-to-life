@@ -365,6 +365,8 @@ def update_folder(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
+    # Order simultaneous moves by owner before checking for cycles in the tree.
+    db.scalar(select(User.id).where(User.id == current_user.id).with_for_update())
     folder = _get_owned_or_404(Folder, folder_id, current_user.id, db, "Folder")
     if "parent_id" in payload.model_fields_set:
         if payload.parent_id is not None:
@@ -423,6 +425,12 @@ def delete_folder(
     db: Annotated[Session, Depends(get_db)],
 ):
     folder = _get_owned_or_404(Folder, folder_id, current_user.id, db, "Folder")
+    # The database cascades folder deletion to children. Only allow empty leaves.
+    db.refresh(folder, with_for_update=True)
+    if db.scalar(select(Folder.id).where(Folder.parent_id == folder.id).limit(1)) or db.scalar(
+        select(Document.id).where(Document.folder_id == folder.id).limit(1)
+    ):
+        raise HTTPException(409, "Move subfolders and materials, including archived files, before deleting.")
     db.delete(folder)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

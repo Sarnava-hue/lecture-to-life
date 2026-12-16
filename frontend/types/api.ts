@@ -117,6 +117,7 @@ export interface UploadLectureMetadata {
   tags?: string[];
   allowDuplicate?: boolean;
   uploadKey?: string;
+  captions?: File;
 }
 
 export interface UpdateLectureRequest {

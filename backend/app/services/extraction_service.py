@@ -513,6 +513,10 @@ def _probe_media_duration(file_path: Path) -> float | None:
     return None
 
 
+def recording_duration(file_path: Path) -> str | None:
+    return _format_duration_seconds(_probe_media_duration(file_path))
+
+
 def _extract_audio_track_with_ffmpeg(
     video_path: Path, out_wav: Path, ffmpeg_bin: str
 ) -> bool:

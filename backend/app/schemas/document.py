@@ -108,6 +108,7 @@ class LectureResponse(BaseModel):
     file_size: int = Field(default=0, alias="fileSize")
     file_hash: str = Field(default="", alias="fileHash")
     is_archived: bool = Field(default=False, alias="isArchived")
+    updated_at: str = Field(alias="updatedAt")
     duration: str
     status: LectureStatus
     error_message: str | None = Field(default=None, alias="errorMessage")
@@ -257,6 +258,7 @@ def document_to_lecture_response(
         fileSize=int(document.file_size or 0),
         fileHash=getattr(document, "file_hash", "") or "",
         isArchived=bool(getattr(document, "is_archived", False)),
+        updatedAt=format_uploaded_at(document.updated_at),
         duration=document.duration or "—",
         status=normalized_status,
         errorMessage=document.error_message,

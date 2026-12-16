@@ -20,6 +20,7 @@ from app.services.chunking_service import chunk_segments
 from app.services.extraction_service import (
     ExtractionLimit,
     extract_lecture_content,
+    recording_duration,
     segment_transcript,
 )
 from app.services.gemini_service import (
@@ -131,8 +132,11 @@ def _run_single_attempt(
 
             if supplied:
                 extracted_text, segments, duration = segment_transcript(supplied, lecture_id)
-                if source_type in {"audio", "video"} and original_duration:
-                    duration = original_duration
+                if source_type in {"audio", "video"}:
+                    known = original_duration if original_duration not in {"Queued...", "Processing..."} else None
+                    duration = recording_duration(file_path) or known or (
+                        duration if segments and segments[0]["label"].startswith("Caption ") else "Recording"
+                    )
             else:
                 extracted_text, segments, duration = extract_lecture_content(
                     file_path=file_path,

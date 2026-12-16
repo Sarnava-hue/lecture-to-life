@@ -2606,6 +2606,46 @@
         }
       }
     },
+    "/api/v1/lectures/library/batch": {
+      "post": {
+        "tags": [
+          "Lectures"
+        ],
+        "summary": "Organize Library",
+        "description": "Check every selected material before moving, archiving or restoring any of them.",
+        "operationId": "organize_library_api_v1_lectures_library_batch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LibraryBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/lectures/{lecture_id}/diagram/panels": {
       "get": {
         "tags": [
@@ -5391,6 +5431,18 @@
               }
             ],
             "title": "Upload Key"
+          },
+          "captions": {
+            "anyOf": [
+              {
+                "type": "string",
+                "contentMediaType": "application/octet-stream"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Captions"
           }
         },
         "type": "object",
@@ -6759,6 +6811,10 @@
             "title": "Isarchived",
             "default": false
           },
+          "updatedAt": {
+            "type": "string",
+            "title": "Updatedat"
+          },
           "duration": {
             "type": "string",
             "title": "Duration"
@@ -6898,6 +6954,7 @@
           "id",
           "title",
           "subject",
+          "updatedAt",
           "duration",
           "status",
           "sourceType",
@@ -7132,6 +7189,50 @@
           "updatedAt"
         ],
         "title": "LectureSummaryVariantResponse"
+      },
+      "LibraryBatch": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "move",
+              "archive",
+              "restore"
+            ],
+            "title": "Action"
+          },
+          "versions": {
+            "patternProperties": {
+              "^[1-9][0-9]{0,9}$": {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              }
+            },
+            "type": "object",
+            "maxProperties": 200,
+            "minProperties": 1,
+            "title": "Versions"
+          },
+          "folderId": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folderid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "action",
+          "versions"
+        ],
+        "title": "LibraryBatch"
       },
       "LogoutAllRequest": {
         "properties": {

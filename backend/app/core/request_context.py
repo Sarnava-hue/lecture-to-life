@@ -44,7 +44,8 @@ class RequestContext:
         if scope["path"] == "/api/v1/lectures/upload":
             length = Headers(scope=scope).get("content-length", "")
             if length.isdecimal() and (
-                len(length) > 18 or int(length) > (settings.MAX_UPLOAD_SIZE_MB + 1) * 1024**2
+                # File, optional caption attachment and multipart headers.
+                len(length) > 18 or int(length) > (settings.MAX_UPLOAD_SIZE_MB + 1) * 1024**2 + 8_000_000
             ):
                 return await JSONResponse(
                     {"detail": f"Choose a file under {settings.MAX_UPLOAD_SIZE_MB} MB."},

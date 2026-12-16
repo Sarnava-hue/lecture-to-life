@@ -37,6 +37,43 @@ def test_broken_captions_do_not_overwrite_lecture(client, auth_headers):
     assert not doc["hasTranscriptOverride"] and doc["status"] == "ready"
 
 
+def test_attached_captions_bypass_automatic_transcription(client, auth_headers, monkeypatch):
+    import wave
+    from io import BytesIO
+    from pathlib import Path
+
+    recording = BytesIO()
+    with wave.open(recording, "wb") as out:
+        out.setparams((1, 2, 8000, 0, "NONE", "none"))
+        out.writeframes(b"\0" * 96000)
+    text = (Path(__file__).parents[2] / "examples/water-cycle/rain.vtt").read_bytes()
+    monkeypatch.setattr(
+        media, "_transcribe_with_whisper_cli", lambda *a, **kw: pytest.fail("speech called")
+    )
+    root = "/api/v1/lectures"
+
+    def send(captions):
+        return client.post(
+            root + "/upload",
+            headers=auth_headers,
+            files={
+                "file": ("audio.wav", recording.getvalue(), "audio/wav"),
+                "captions": ("rain.vtt", captions, "text/vtt"),
+            },
+            data={"upload_key": "audio-with-captions"},
+        )
+
+    assert send(b"WEBVTT\n\nbroken").status_code == 422
+    response = send(text)
+    assert response.status_code == 201, response.text
+    path = root + "/" + response.json()["lecture_id"]
+    doc = client.get(path, headers=auth_headers).json()
+    assert doc["hasTranscriptOverride"] and doc["duration"] == "6 sec"
+    assert doc["segments"][1]["reference"].startswith("00:02.250")
+    assert send(text).json()["lecture_id"] == doc["id"]
+    assert send(text.replace(b"Rain", b"Hail")).status_code == 409
+
+
 def test_slide_text_interleaves_with_speech(monkeypatch, tmp_path):
     image = tmp_path / "test.png"
     image.write_bytes(b"frame")

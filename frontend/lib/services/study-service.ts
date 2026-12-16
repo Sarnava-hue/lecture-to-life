@@ -431,6 +431,7 @@ export async function uploadLecture(
     formData.append("tags", JSON.stringify(metadata.tags));
   }
   if (metadata.uploadKey) formData.append("upload_key",metadata.uploadKey);
+  if (metadata.captions) formData.append("captions", metadata.captions);
   if (metadata.allowDuplicate) {
     formData.append("allow_duplicate", "true");
   }
@@ -964,6 +965,17 @@ export async function createFolder(payload: {
 }): Promise<FolderItem> {
   const res = await apiClient.post<FolderItem>(`${API_PREFIX}/folders`, payload);
   return res.data;
+}
+
+export async function changeFolder(id: string, name: string, parentId: number | null) {
+  return (await apiClient.patch<FolderItem>(`${API_PREFIX}/folders/${id}`, { name, parentId })).data;
+}
+
+export async function organizeMaterials(
+  versions: Record<string, string>, action: "move" | "archive" | "restore", folderId?: number | null
+) {
+  await apiClient.post(`${API_PREFIX}/lectures/library/batch`, { versions, action, folderId });
+  dispatchWorkspaceEvent("study:updated");
 }
 
 export async function deleteFolder(folderId: string): Promise<void> {

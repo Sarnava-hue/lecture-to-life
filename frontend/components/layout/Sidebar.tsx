@@ -6,7 +6,6 @@ import {
   BookOpen,
   CalendarDays,
   ClipboardList,
-  FolderKanban,
   GraduationCap,
   Layers,
   LayoutDashboard,
@@ -41,14 +40,9 @@ const navGroups: NavGroup[] = [
         icon: LayoutDashboard,
       },
       {
-        name: "My Lectures",
+        name: "Library",
         href: "/lectures",
         icon: BookOpen,
-      },
-      {
-        name: "Study Materials",
-        href: "/materials",
-        icon: FolderKanban,
       },
     ],
   },
@@ -108,7 +102,7 @@ export default function Sidebar({ onClose }: SidebarProps) {
 
   function isRouteActive(href: string): boolean {
     if (href === "/lectures") {
-      return pathname === "/lectures" || pathname.startsWith("/lectures/");
+      return pathname === "/lectures" || pathname.startsWith("/lectures/") || pathname === "/materials";
     }
     return pathname === href || pathname.startsWith(`${href}/`);
   }

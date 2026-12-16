@@ -173,6 +173,7 @@ export interface Lecture {
   fileSize?: number;
   fileHash?: string;
   isArchived?: boolean;
+  updatedAt?: string;
   duration: string;
   status: LectureStatus;
   errorMessage?: string | null;

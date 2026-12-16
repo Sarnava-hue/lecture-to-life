@@ -56,6 +56,23 @@ describe("LectureUploader", () => {
     } finally { upload.mockRestore(); watch.mockRestore(); }
   });
 
+  it("attaches captions to the intended recording in a batch", async () => {
+    const upload = vi.spyOn(study, "uploadLecture").mockImplementation(async file =>
+      ({lecture_id:file.name, status:"pending", message:"Queued"}));
+    const watch = vi.spyOn(study, "pollLectureStatus").mockImplementation(() => new Promise(()=>{}));
+    try {
+      const {container} = render(<LectureUploader />);
+      const files = ["lake.wav", "river.mp4"].map(name => new File(["media"], name));
+      const captions = new File(["Water flows downhill."], "river.txt");
+      fireEvent.change(container.querySelector('input[type="file"]')!, {target:{files}});
+      fireEvent.change(screen.getByLabelText("Attach transcript to river.mp4"), {target:{files:[captions]}});
+      fireEvent.click(screen.getByRole("button", {name:/start processing/i}));
+      await waitFor(() => expect(upload).toHaveBeenCalledTimes(2));
+      expect(upload.mock.calls[0][1].captions).toBeUndefined();
+      expect(upload.mock.calls[1][1].captions).toBe(captions);
+    } finally { upload.mockRestore(); watch.mockRestore(); }
+  });
+
   it("queues multiple multimodal files together", () => {
     const { container } = render(<LectureUploader />);
     const input = container.querySelector('input[type="file"]');

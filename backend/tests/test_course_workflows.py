@@ -88,6 +88,44 @@ def test_share_preview_binding_revocation_and_scope(client, auth_headers, second
     assert client.post(url + "/view", json=access).status_code == 404
 
 
+def test_library_changes_are_atomic_and_archive_revokes_shares(client, auth_headers, second_user_headers):
+    ids = [upload(client, auth_headers, name) for name in ["01", "02"]]
+    library = API + "/lectures"
+    batch = library + "/library/batch"
+    folders = API + "/folders"
+    parent = client.post(folders, headers=auth_headers, json={"name": "Science"}).json()["id"]
+    child = client.post(folders, headers=auth_headers, json={
+        "name": "Water", "parentId": parent,
+    }).json()["id"]
+    assert client.delete(folders + "/" + parent, headers=auth_headers).status_code == 409
+
+    def versions():
+        rows = client.get(library + "?include_archived=true", headers=auth_headers).json()
+        return {row["id"]: row["updatedAt"] for row in rows}
+
+    initial = versions()
+    move = {"action": "move", "versions": initial, "folderId": child}
+    assert client.post(batch, headers=second_user_headers, json=move).status_code == 404
+    wrong = {**move, "versions": {**initial, ids[0]: "old"}}
+    assert client.post(batch, headers=auth_headers, json=wrong).status_code == 409
+    assert initial == versions()
+    assert client.post(batch, headers=auth_headers, json=move).status_code == 204
+    assert client.delete(folders + "/" + child, headers=auth_headers).status_code == 409
+    assert all(row["folderId"] == child for row in client.get(library, headers=auth_headers).json())
+    shares = API + "/shares"
+    chosen = {"lectureId": ids[0], "summary": True}
+    digest = client.post(shares + "/preview", headers=auth_headers, json=chosen).json()["previewHash"]
+    token = client.post(shares, headers=auth_headers, json={**chosen, "previewHash": digest}).json()["token"]
+    for action, count in [("archive", 0), ("restore", 2)]:
+        request = {"action": action, "versions": versions()}
+        assert client.post(batch, headers=auth_headers, json=request).status_code == 204
+        assert len(client.get(library, headers=auth_headers).json()) == count
+        assert client.post(shares + "/view", json={"token": token}).status_code == 404
+    release = {**move, "folderId": None, "versions": versions()}
+    assert client.post(batch, headers=auth_headers, json=release).status_code == 204
+    assert client.delete(folders + "/" + child, headers=auth_headers).status_code == 204
+
+
 def test_reviews_and_note_trash(client, auth_headers, second_user_headers):
     lid = upload(client, auth_headers)
     cards = API + "/flashcards"

@@ -193,6 +193,30 @@ const { chromium } = require("playwright-core");
     if(barriers.length) console.log(JSON.stringify(barriers));
     assert.equal(barriers.length, 0);
     await go("/materials");
+    await button("Subjects, Courses & Folders").click();
+    const folderName = page.getByLabel("Folder name");
+    await folderName.fill("Science");
+    await button("Add folder").click();
+    await button("Science").waitFor();
+    await page.getByLabel("Parent folder").selectOption({label:"Science"});
+    await folderName.fill("Week one");
+    await button("Add folder").click();
+    await button("Science / Week one").waitFor();
+    await page.keyboard.press("Escape");
+    await button("Select all").click();
+    await page.getByLabel("Destination folder").selectOption({label:"Science / Week one"});
+    await button("Move selected").click();
+    await page.getByText("Updated 1 material.").waitFor();
+    await button("Select all").click();
+    page.once("dialog", dialog => dialog.accept());
+    await button("Archive selected").click();
+    await page.getByText("No study materials found").waitFor();
+    await button("View archive").click();
+    await button("Select all").click();
+    await button("Restore selected").click();
+    await page.getByText("No study materials found").waitFor();
+    await button("Back to active files").click();
+    console.log("Nested folder, batch move, archive and restore passed");
     await button("Delete").click();
     const removed = page.waitForResponse(r => r.request().method() === "DELETE" &&
       r.url().endsWith("/lectures/" + id) && r.status() === 204);
@@ -289,15 +313,19 @@ const { chromium } = require("playwright-core");
     wave.writeUInt32LE(samples * 2, 40);
     await go("/lectures/upload");
     await page.locator("input[type=file]").setInputFiles({name:"Rain.wav", mimeType:"audio/wav", buffer:wave});
+    await page.getByLabel("Attach transcript to Rain.wav").setInputFiles(
+      require("node:path").join(__dirname,"../examples/water-cycle/rain.vtt")
+    );
     await button("Start Processing").click();
-    await button("Retry").waitFor({timeout: 60000});
-    await page.getByRole("link", {name:"Open lecture or provide a transcript"}).click();
-    await page.getByText(/Supply a transcript/).click();
+    await page.getByText("Open study session").first().click({timeout:60000});
+    await page.getByText(/Edit your supplied transcript/).click();
     await page.getByLabel("Import captions").setInputFiles(
       require("node:path").join(__dirname,"../examples/water-cycle/rain.vtt")
     );
     await page.waitForFunction(() => document.querySelector("textarea[name=transcript]")?.value.includes("00:02.250"));
+    const corrected = page.waitForResponse(r => r.url().endsWith("/reprocess") && r.ok());
     await button("Process transcript").click();
+    await corrected;
     await page.locator("#summary-level").waitFor({timeout:60000});
     await page.reload();
     await page.getByRole("tab", {name:/Transcript/}).click();
