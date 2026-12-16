@@ -1,5 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import * as study from "@/lib/services/study-service";
+import { describe, expect, it, vi } from "vitest";
 import LectureUploader from "@/components/lectures/LectureUploader";
 
 describe("LectureUploader", () => {
@@ -38,6 +39,21 @@ describe("LectureUploader", () => {
     expect(
       screen.getByRole("button", { name: /start processing/i })
     ).toBeInTheDocument();
+  });
+
+  it("starts a fourth upload while all three accepted lectures are still processing", async () => {
+    const upload = vi.spyOn(study, "uploadLecture").mockImplementation(async file =>
+      ({lecture_id:file.name, status:"pending", message:"Queued"}));
+    const watch = vi.spyOn(study, "pollLectureStatus").mockImplementation(() => new Promise(()=>{}));
+    try {
+      const {container} = render(<LectureUploader />);
+      const files = Array.from({length:4}, (_,i)=>new File(["water" + i], "course-" + i + ".txt", {type:"text/plain"}));
+      fireEvent.change(container.querySelector('input[type="file"]')!, {target:{files}});
+      fireEvent.click(screen.getByRole("button", {name:/start processing/i}));
+      await waitFor(() => expect(watch).toHaveBeenCalledTimes(4));
+      expect(upload).toHaveBeenCalledTimes(4);
+      expect(screen.queryByText(/Processed & ready/)).not.toBeInTheDocument();
+    } finally { upload.mockRestore(); watch.mockRestore(); }
   });
 
   it("queues multiple multimodal files together", () => {

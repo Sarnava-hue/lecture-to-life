@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import JobMonitor from "./JobMonitor";
 import StudyTimer from "./StudyTimer";
 import Sidebar from "@/components/layout/Sidebar";
 import Navbar from "@/components/layout/Navbar";
@@ -134,6 +135,7 @@ export default function WorkspaceShell({ children }: { children: ReactNode }) {
 
         <main id="workspace-content" tabIndex={-1} className="mx-auto w-full max-w-[1440px] flex-1 p-4 md:p-6 lg:p-8">
           {authError && !authReady && <button onClick={() => window.location.reload()}>Could not reach your workspace. Retry</button>}
+          {authReady && !mockMode && <JobMonitor />}
           {authReady ? (
             children
           ) : (

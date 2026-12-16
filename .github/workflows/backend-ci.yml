@@ -9,6 +9,7 @@ on:
       - "examples/**"
       - "scripts/**"
       - "docs/openapi.json"
+      - "frontend/types/generated.ts"
       - "docker-compose.yml"
       - ".github/workflows/backend-ci.yml"
   pull_request:
@@ -17,6 +18,7 @@ on:
       - "examples/**"
       - "scripts/**"
       - "docs/openapi.json"
+      - "frontend/types/generated.ts"
       - "docker-compose.yml"
       - ".github/workflows/backend-ci.yml"
 
@@ -60,7 +62,7 @@ jobs:
           pip install -r requirements.txt
 
       - name: Lint with Ruff
-        run: ruff check app tests alembic/env.py ../scripts/export_openapi.py ../scripts/verify_legacy.py ../scripts/recovery.py
+        run: ruff check app tests alembic/env.py ../scripts/export_openapi.py ../scripts/verify_legacy.py ../scripts/verify_vector.py ../scripts/recovery.py
 
       - name: Verify PostgreSQL Alembic migrations
         env:
@@ -79,4 +81,5 @@ jobs:
       - name: Check the API contract
         run: |
           python ../scripts/export_openapi.py
-          git diff --exit-code ../docs/openapi.json
+          git add --intent-to-add ../frontend/types/generated.ts
+          git diff --exit-code ../docs/openapi.json ../frontend/types/generated.ts

@@ -547,28 +547,27 @@ def embed_texts(
     if active_client is None:
         return [None for _ in texts]
 
-    results: list[list[float] | None] = []
+    results: list[list[float] | None] = [None] * len(texts)
+    indices = [round(i * (len(texts) - 1) / 511) for i in range(512)] if len(texts) > 512 else list(range(len(texts)))
     batch_size = 32
     deadline = time.monotonic() + 60
-    for start in range(0, len(texts), batch_size):
-        if start >= 512 or time.monotonic() >= deadline:
-            results.extend([None] * (len(texts) - start))
+    for start in range(0, len(indices), batch_size):
+        if time.monotonic() >= deadline:
             break
-        batch = [t[:8000] for t in texts[start : start + batch_size]]
+        slots = indices[start : start + batch_size]
+        batch = [texts[i][:8000] for i in slots]
         try:
             response = active_client.models.embed_content(
                 model=settings.GEMINI_EMBEDDING_MODEL,
                 contents=batch,
             )
             embeddings = getattr(response, "embeddings", None) or []
-            for item in embeddings:
+            for index, item in zip(slots, embeddings):
                 values = getattr(item, "values", None)
-                results.append(list(values) if values else None)
-            while len(results) < start + len(batch):
-                results.append(None)
+                if values and all(math.isfinite(v) for v in values):
+                    results[index] = list(values)
         except Exception as exc:
             logger.warning("Gemini embedding batch failed: %s", type(exc).__name__)
-            results.extend([None] * (len(texts) - len(results)))
             break
 
     return results
@@ -577,6 +576,8 @@ def embed_texts(
 def cosine_similarity(vec_a: list[float], vec_b: list[float]) -> float:
     """Compute cosine similarity safely between two equal-length float vectors."""
     if not vec_a or not vec_b or len(vec_a) != len(vec_b):
+        return 0.0
+    if any(type(v) not in (int, float) or not math.isfinite(v) for vec in (vec_a, vec_b) for v in vec):
         return 0.0
     dot = sum(a * b for a, b in zip(vec_a, vec_b))
     norm_a = math.sqrt(sum(a * a for a in vec_a))
@@ -695,6 +696,9 @@ _SUMMARY_MODE_PROMPTS = {
 }
 
 
+SUMMARY_VERSION = 3
+
+
 def generate_lecture_summary(
     *,
     title: str,
@@ -735,6 +739,7 @@ def generate_lecture_summary(
                 parsed = GeneratedMultiSummary.model_validate_json(response.text)
             if parsed is not None:
                 return {
+                    "method": "AI",
                     "mode": resolved_mode,
                     "explanationLevel": explanation_level,
                     "summary": parsed.summary.strip(),
@@ -788,6 +793,7 @@ def generate_lecture_summary(
         if str(seg.get("text") or "").strip()
     ]
     return {
+        "method": "Source excerpts",
         "mode": resolved_mode,
         "explanationLevel": explanation_level,
         "summary": summary,

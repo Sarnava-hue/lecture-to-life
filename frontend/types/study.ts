@@ -1,30 +1,5 @@
-export type LectureStatus = "pending" | "ready" | "processing" | "failed";
-
-export type SummaryMode =
-  | "quick"
-  | "detailed"
-  | "topic"
-  | "chapter"
-  | "exam"
-  | "revision";
-
-export type ExplanationLevel =
-  | "Beginner"
-  | "Intermediate"
-  | "Advanced"
-  | "University";
-
-export type TutorMode = "lecture" | "general";
-
-export type TutorResponseStyle =
-  | "hint"
-  | "explanation"
-  | "step_by_step"
-  | "example"
-  | "comparison"
-  | "exam"
-  | "formula"
-  | "practice";
+import type { LectureStatus, SummaryMode, ExplanationLevel, TutorMode, TutorResponseStyle, LectureSourceType, FlashcardMastery, QuizQuestionType } from "./generated";
+export type { LectureStatus, SummaryMode, ExplanationLevel, TutorMode, TutorResponseStyle, LectureSourceType, FlashcardMastery, QuizQuestionType } from "./generated";
 
 export interface SummarySection {
   heading: string;
@@ -33,6 +8,9 @@ export interface SummarySection {
 }
 
 export interface LectureSummaryVariant {
+  generationVersion?: number;
+  sourceRevision?: number;
+  method?: string;
   lectureId?: string;
   mode: SummaryMode;
   explanationLevel: ExplanationLevel;
@@ -146,16 +124,6 @@ export interface ProcessingJob {
   updatedAt: string;
 }
 
-export type LectureSourceType =
-  | "pdf"
-  | "docx"
-  | "txt"
-  | "pptx"
-  | "ppt"
-  | "image"
-  | "audio"
-  | "video";
-
 export interface LectureSegment {
   id: string;
   label: string;
@@ -230,8 +198,6 @@ export interface LecturePreview {
   duration: string;
 }
 
-export type FlashcardMastery = "new" | "learning" | "mastered";
-
 export interface Flashcard {
   outdated?: boolean;
   suspended?: boolean;
@@ -258,15 +224,6 @@ export interface Flashcard {
   repetitions?: number;
   easeFactor?: number;
 }
-
-export type QuizQuestionType =
-  | "mcq"
-  | "true_false"
-  | "fill_blank"
-  | "short_answer"
-  | "long_answer"
-  | "conceptual"
-  | "numerical";
 
 export interface QuizQuestion {
   sourceDocumentId?: string;
@@ -299,6 +256,7 @@ export interface Quiz {
 }
 
 export interface StudyPlanTask {
+  quizId?: string | null;
   id: string;
   lectureId?: string | null;
   title: string;

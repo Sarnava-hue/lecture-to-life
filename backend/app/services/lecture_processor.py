@@ -23,6 +23,7 @@ from app.services.extraction_service import (
     segment_transcript,
 )
 from app.services.gemini_service import (
+    SUMMARY_VERSION,
     build_deterministic_study_note,
     embed_texts,
     generate_study_bundle,
@@ -310,6 +311,9 @@ def _run_single_attempt(
                 if str(seg.get("text") or "").strip()
             ]
             detailed_variant = {
+                "generationVersion": SUMMARY_VERSION,
+                "method": bundle.method,
+                "sourceRevision": document.source_revision,
                 "mode": "detailed",
                 "explanationLevel": explanation_level,
                 "summary": document.summary,
@@ -385,7 +389,7 @@ def _run_single_attempt(
                 "localOnly": gemini_client is False or (not settings.GEMINI_API_KEY.strip() and gemini_client is None),
                 "sourceJob": resolved_job_id,
                 "revision": document.source_revision,
-                "generationVersion": 2,
+                "generationVersion": SUMMARY_VERSION,
                 "sampledSections": min(48, len(segments)),
                 "model": settings.GEMINI_MODEL if bundle.method == "AI" else None,
                 "embeddingCoverage": sum(bool(v) for v in embeddings),

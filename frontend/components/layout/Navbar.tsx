@@ -612,7 +612,7 @@ export default function Navbar({ onOpenMobileNav }: NavbarProps) {
                 type="button"
                 variant="ghost"
                 className="h-9 rounded-full px-1"
-                aria-label="Account menu"
+                aria-label={`${avatarInitials} account menu`}
               />
             }
           >

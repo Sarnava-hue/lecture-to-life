@@ -142,7 +142,7 @@ def report(user: Owner, db: Database):
     )
     for when, answers, lecture in reversed(attempts):
         for q in answers:
-            topic, stem = normalize(q.get("topic") or ""), normalize(q.get("prompt") or "")
+            topic, stem = normalize(q.get("topic") or q.get("sourceRef") or ""), normalize(q.get("prompt") or "")
             qid = int(q["questionId"]) if str(q.get("questionId", "")).isdigit() else None
             if (
                 topic

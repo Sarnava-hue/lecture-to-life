@@ -1027,6 +1027,72 @@
         ]
       }
     },
+    "/api/v1/course-exams/practice/{attempt_id}/{question_id}": {
+      "post": {
+        "tags": [
+          "Course exams"
+        ],
+        "summary": "Practice Miss",
+        "operationId": "practice_miss_api_v1_course_exams_practice__attempt_id___question_id__post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "attempt_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Attempt Id"
+            }
+          },
+          {
+            "name": "question_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Question Id"
+            }
+          },
+          {
+            "name": "later",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Later"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuizResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/dashboard": {
       "get": {
         "tags": [
@@ -2638,6 +2704,18 @@
                 }
               ],
               "title": "Before"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 10,
+              "minimum": 1,
+              "default": 10,
+              "title": "Limit"
             }
           }
         ],
@@ -6805,6 +6883,33 @@
       },
       "LectureSummaryVariantResponse": {
         "properties": {
+          "generationVersion": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generationversion"
+          },
+          "sourceRevision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sourcerevision"
+          },
+          "method": {
+            "type": "string",
+            "title": "Method",
+            "default": ""
+          },
           "lectureId": {
             "type": "string",
             "title": "Lectureid"
@@ -8373,6 +8478,17 @@
       },
       "StudyPlanTaskResponse": {
         "properties": {
+          "quizId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quizid"
+          },
           "id": {
             "type": "string",
             "title": "Id"

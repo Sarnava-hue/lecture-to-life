@@ -959,7 +959,16 @@ export default function QuizStudio({ initialLectureId }: QuizStudioProps) {
                       No exact match. Compare the ideas in your answer with the source. Different wording can still be valid.
                     </p>
                   )}
-                  {graded && !mockMode && attemptResult.attemptId && <AnswerReview result={graded} question={question} attempt={attemptResult} onChange={setAttemptResult} />}
+                  {graded && !mockMode && attemptResult.attemptId && <AnswerReview result={graded} question={question} attempt={attemptResult}
+                    onPractice={quiz => {setQuizzes(items=>[quiz,...items]); void startQuiz(quiz,"practice");}}
+                    onChange={updated=>{
+                      setAttemptResult(updated);
+                      void fetchQuizAttempts().then(setAttempts).catch(()=>{});
+                      void fetchQuizzes().then(items=>{
+                        setQuizzes(items);
+                        setBestScores({});
+                      }).catch(()=>{});
+                    }} />}
                   {resolvedExplanation && (
                     <p className="rounded-lg bg-muted/50 p-3 text-xs leading-5 text-muted-foreground">
                       {resolvedExplanation}

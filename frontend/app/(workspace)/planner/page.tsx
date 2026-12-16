@@ -455,7 +455,7 @@ export default function PlannerPage() {
                         <div className="flex items-center gap-1.5">
                           {task.lectureId && (
                             <Button
-                              render={<Link href={task.taskType === "quiz" ? `/quizzes?lectureId=${task.lectureId}&taskId=${task.id}` : task.taskType === "flashcards" ? `/flashcards?lectureId=${task.lectureId}&due=1&taskId=${task.id}` : `/lectures/${task.lectureId}`} />}
+                              render={<Link href={task.taskType === "quiz" ? `/quizzes?lectureId=${task.lectureId}&taskId=${task.id}${task.quizId ? "&quizId=" + task.quizId : ""}` : task.taskType === "flashcards" ? `/flashcards?lectureId=${task.lectureId}&due=1&taskId=${task.id}` : `/lectures/${task.lectureId}`} />}
                               nativeButton={false}
                               size="xs"
                               variant="outline"

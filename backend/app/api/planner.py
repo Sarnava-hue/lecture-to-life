@@ -27,6 +27,7 @@ TaskStatus = Literal["pending", "completed", "skipped"]
 
 
 class StudyPlanTaskResponse(BaseModel):
+    quiz_id: StrId | None = Field(default=None, alias="quizId")
     id: StrId
     lecture_id: StrId | None = Field(default=None, alias="lectureId")
     title: str
@@ -74,6 +75,7 @@ class UpdateStudyPlanTaskRequest(BaseModel):
 def _task_to_response(task: StudyPlanTask) -> StudyPlanTaskResponse:
     return StudyPlanTaskResponse(
         id=str(task.id),
+        quizId=str(task.quiz_id) if task.quiz_id else None,
         lectureId=str(task.document_id) if task.document_id else None,
         title=task.title,
         subject=task.subject,
@@ -295,6 +297,8 @@ def update_planner_task(
         task.subject = payload.subject.strip()[:150]
     if payload.task_type is not None:
         task.task_type = payload.task_type
+        if payload.task_type != "quiz":
+            task.quiz_id = None
     if payload.scheduled_date is not None:
         task.scheduled_date = payload.scheduled_date
     if payload.duration_minutes is not None:

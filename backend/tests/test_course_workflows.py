@@ -283,3 +283,99 @@ def test_correction_preserves_history_without_mastery_credit(
     assert client.patch(correction, headers=auth_headers, json=data).is_success
     view = client.get(root + "/attempts/" + result["attemptId"], headers=auth_headers).json()
     assert view["results"] == result["results"] and not view["counted"]
+
+
+def test_long_lectures_sample_tail_and_align_embeddings(client, auth_headers, db_session_factory):
+    from types import SimpleNamespace
+
+    from app.models.document import Document
+    from app.models.lecture_chunk import LectureChunk
+    from app.services.gemini_service import embed_texts
+    from app.services.rag_service import retrieve_relevant_chunks
+
+    def embed(model, contents):
+        return SimpleNamespace(embeddings=[SimpleNamespace(values=[float(n)]) for n in contents])
+
+    fake = SimpleNamespace(models=SimpleNamespace(embed_content=embed))
+    vectors = embed_texts([str(i) for i in range(2000)], client=fake)
+    assert len(vectors) == 2000 and vectors[0] == [0.0] and vectors[-1] == [1999.0]
+    assert sum(v is not None for v in vectors) == 512
+    assert all(not vector or vector == [float(i)] for i, vector in enumerate(vectors))
+    lid = int(upload(client, auth_headers))
+    with db_session_factory() as db:
+        owner = db.get(Document, lid).user_id
+        for i in range(150):
+            db.add(
+                LectureChunk(
+                    user_id=owner,
+                    document_id=lid,
+                    chunk_index=i + 100,
+                    segment_id=str(i),
+                    text=f"River observation {i}",
+                )
+            )
+        db.flush()
+        hits = retrieve_relevant_chunks(
+            db, owner, "Give a course overview", lid, gemini_client=False
+        )
+        assert len(hits) == 5 and hits[-1]["segmentId"] == "149"
+
+
+def test_summary_cache_rejects_old_generation(client, auth_headers, db_session_factory):
+    from app.models.document import Document
+    from app.services.gemini_service import SUMMARY_VERSION
+
+    lid = upload(client, auth_headers)
+    with db_session_factory() as db:
+        doc = db.get(Document, int(lid))
+        doc.summary_variants = {"quick:Advanced": {"summary": "obsolete", "generationVersion": -1}}
+        db.commit()
+    url = API + "/lectures/" + lid + "/summarize"
+    request = {"mode": "quick", "explanationLevel": "Advanced"}
+    result = client.post(url, headers=auth_headers, json=request).json()
+    assert result["summary"] and result["summary"] != "obsolete"
+    assert result["generationVersion"] == SUMMARY_VERSION and result["sourceRevision"] == 1
+    assert result["method"] == "Source excerpts"
+    assert client.post(url, headers=auth_headers, json=request).json() == result
+
+
+def test_fresh_delayed_question_uses_exact_planned_quiz(
+    client, auth_headers, second_user_headers, db_session_factory
+):
+    from datetime import datetime, timedelta, timezone
+
+    from app.models.quiz import QuizAttempt
+
+    upload(client, auth_headers)
+    quizzes = API + "/quizzes"
+    quiz = client.get(quizzes, headers=auth_headers).json()[0]
+    url = quizzes + "/" + quiz["id"]
+    run = client.post(url + "/runs?mode=practice", headers=auth_headers).json()
+    attempt = client.post(
+        url + "/attempt", headers=auth_headers, json={"runId": run["runId"]}
+    ).json()
+    q = attempt["results"][0]
+    with db_session_factory() as db:
+        original = db.get(QuizAttempt, int(attempt["attemptId"]))
+        original.created_at = datetime.now(timezone.utc) - timedelta(hours=26)
+        db.commit()
+    path = f"{API}/course-exams/practice/{attempt['attemptId']}/{q['questionId']}?later=true"
+    assert client.post(path, headers=second_user_headers).status_code == 404
+    followup = client.post(path, headers=auth_headers)
+    assert followup.status_code == 201, followup.text
+    fresh = followup.json()
+    assert fresh["quizMode"] == "practice" and fresh["questions"][0]["topic"] == q["topic"]
+    assert fresh["questions"][0]["question"] != q["prompt"]
+    tasks = API + "/planner/tasks"
+    block = client.get(tasks, headers=auth_headers).json()[0]
+    assert block["quizId"] == fresh["id"]
+    practice = quizzes + "/" + fresh["id"]
+    run = client.post(practice + "/runs?mode=practice", headers=auth_headers).json()
+    payload = {
+        "runId": run["runId"],
+        "taskId": block["id"],
+        "answers": {fresh["questions"][0]["id"]: 0},
+    }
+    assert client.post(practice + "/attempt", headers=auth_headers, json=payload).is_success
+    assert client.get(tasks, headers=auth_headers).json()[0]["status"] == "completed"
+    assert client.get(API + "/recall", headers=auth_headers).json()["quiz"]["paired"] == 1

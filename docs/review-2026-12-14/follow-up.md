@@ -4,7 +4,7 @@ The [first implementation report](implementation.md) records the baseline at `42
 
 ## Start here
 
-1. Back up the database and original uploads together before upgrading an existing installation. Run `python -m alembic upgrade head` then `python -m alembic check` from `backend` using the project's Python environment. The new revision is `f20261215a03`. Restart API and worker together. Downgrading drops the new fields and tables.
+1. Back up the database and original uploads together before upgrading an existing installation. Run `python -m alembic upgrade head` then `python -m alembic check` from `backend` using the project's Python environment. Upgrade through `f20261215a03` and `f20261215a04` for sharing, recall and linked practice tasks. Restart API and worker together. Downgrading drops the new fields and tables.
 2. For a separate local test installation use the [Windows Docker walkthrough](../windows-docker.md). The [original course](../../examples/water-cycle/README.md) includes three lectures, syllabus, labeled diagram, an optional OCR transcript and expected results.
 3. For privacy, use local-only processing and review every passage before sharing. Anyone who has a live link can copy its contents.
 
@@ -18,18 +18,27 @@ The [first implementation report](implementation.md) records the baseline at `42
 
 | Items | Behavior and evidence |
 | --- | --- |
-| 1–5, 19, 32, 60, 85 | A legacy upgrade drill checks two owners and two original paths. A repeated upload key returns the accepted job for the same bytes. A changed transcript advances its revision. New notes, cards and questions retain source versions and show stale warnings. Old items without known versions remain unclassified. |
-| 6, 12, 22–24, 64, 84–85 | Runs snapshot the answer key. History links to saved feedback. Grading supports compatible metric units. A nonmatching written response can be self-reviewed. A disputed question can be corrected between runs. Affected earlier attempts remain readable and are excluded from automatic mastery. |
+| 1–5, 19, 32, 60, 85 | A legacy upgrade drill checks two owners and two original paths. A repeated upload key returns the accepted job for the same bytes. A changed transcript advances its revision. New notes, cards and questions retain source versions and show stale warnings. Compare earlier versions one at a time, then copy a section into the draft for review. Old items without known versions remain unclassified. |
+| 6, 12, 22–24, 64, 84–85 | Runs snapshot the answer key. A missed item can launch a fresh practice question or create a five-minute block linked to the new quiz. History links to saved feedback. Grading supports compatible metric units. A nonmatching written response can be self-reviewed. A disputed question can be corrected between runs. Affected earlier attempts remain readable and are excluded from automatic mastery. |
 | 8–9, 42, 65, 89 | Filter by named deck, pause and resume cards, switch shortcuts off and refresh due time. An open study page can queue ratings offline with consent. Event receipts handle redelivery. Version conflicts require review. Sign-out clears the queue. Standalone HTML downloads remain independent copies. |
-| 16–17, 35–40, 86 | Tutor chats support rename, archive, restore and deletion within a lecture. Hint and reveal actions and card creation support follow-up. Retrieval recognizes short scientific terms and checks vector model compatibility. Exact source links and supporting text still need reader verification. |
+| 16–17, 35–40, 86 | Tutor chats support rename, archive, restore and deletion within a lecture. Hint and reveal actions and card creation support follow-up. Retrieval recognizes short scientific terms, distributes the 512-section embedding allowance across the source and checks vector model compatibility. Exact source links and supporting text still need reader verification. |
 | 43–50, 91 | API responses carry support IDs. Uploads reject oversized declared bodies early. Production checks reject placeholder database passwords, wildcard or insecure origins and disabled rate limits. Celery deployments use Redis budgets for study and authentication. Private export options and expiring passage links keep sharing explicit. |
 | 51–54, 79, 82–83 | CI includes the clean upgrade, populated upgrade, API drift and production-browser journey. The latter starts PostgreSQL, Redis, API and Celery on main and pull requests. The sample course doubles as an API fixture. |
 | 61–62 | An unsaved draft is scoped to the note and browser tab. Return to Edit to recover it. Note trash supports restore. Preview, clipboard, PDF and DOCX use the same ordered content blocks. The interface excludes personal notes, highlights and annotations by default. Text edited directly into the lecture sections stays in exports. |
 | 66–68, 72, 87 | The planner uses local weekdays, zero-minute days off and a pre-exam cutoff. Review a proposed plan before committing. A linked quiz submission or final card review closes the matching pending task. Progress reports paired before/after counts, waiting items and missing repeats separately. |
-| 73, 76 | Map positions are scoped to the session, lecture and revision. The outline offers transcript links for exact label matches. JSON export includes saved positions and source links. |
+| 73, 76 | Map positions are scoped to the session, lecture and revision. The outline offers transcript links for exact label matches. JSON and SVG exports include saved positions and source links. |
 | 87–90 | Delayed recall compares the first check with the first eligible repeat after 24 hours. Quiz pairs require distinct prompts on the same lecture topic. Visual and text-only label checks are separate, with a hashed item key and correctness stored instead of the typed response. |
 
+### Uploads, summaries and API compatibility
+
+- LTL-018, 025 and 026 release transfer slots after the server accepts each upload. The workspace checks unfinished jobs after navigation or reload using only lecture IDs and timestamps in tab storage. Closing the tab ends these notifications. The library retains server status.
+- LTL-005, 019, 032 and 079 generate TypeScript enums from OpenAPI, check agreement between note and summary preferences, tag output with the generation version and source revision, and merge concurrent summary changes under a row lock. CI checks both generated files.
+- LTL-039, 040 and 052 test PostgreSQL with and without the vector extension. The [vector check](../../scripts/verify_vector.py) also tries a retired model, incompatible dimensions and an invalid historical vector, then writes a tutor response and rolls back the synthetic data.
+
 ## Reproducible evidence
+
+The [four-format test](../../backend/tests/test_course_formats.py) uses the same three facts in a text file, a three-page PDF, an interleaved Word table and a minimal slide package with reordered slides. For each format, the test checked all three source terms in order, matched all three tutor quotes to the extracted segments, confirmed abstention on one missing term and checked distinct question stems, option uniqueness, answer-key alignment and scoring of the first option. This is a deterministic local check with synthetic material. It does not establish the quality of a live provider.
+
 
 - From `backend`, run `python -m pytest -q`. The [course tests](../../backend/tests/test_course_workflows.py) cover ownership, privacy, removal, duplicate reviews, changed grades, mixed exams, task capacity, thread lifecycle and timed follow-up. The SMTP test uses a loopback inbox.
 - From `frontend`, run `npm run typecheck`, `npm run lint`, `npm test` and `npm run build`. The [browser script](../../scripts/study-smoke.cjs) uses a disposable account. Run only on an isolated local installation. The [workflow](../../.github/workflows/study-journey.yml) supplies the tools.

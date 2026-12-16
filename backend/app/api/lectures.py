@@ -56,7 +56,11 @@ from app.schemas.notes import (
 from app.schemas.study import study_level
 from app.services import tag_service
 from app.services.analytics_service import get_lecture_counts
-from app.services.gemini_service import generate_concept_map, generate_lecture_summary
+from app.services.gemini_service import (
+    SUMMARY_VERSION,
+    generate_concept_map,
+    generate_lecture_summary,
+)
 from app.utils.file_utils import (
     delete_stored_file,
     resolve_safe_stored_path,
@@ -797,12 +801,15 @@ def summarize_lecture(
     cache_key = f"{payload.mode}:{level}"
     variants = dict(getattr(document, "summary_variants", None) or {})
 
-    if not payload.regenerate and cache_key in variants:
-        cached = variants[cache_key]
+    revision = document.source_revision
+    cached = variants.get(cache_key) or {}
+    if (not payload.regenerate and cached.get("generationVersion") == SUMMARY_VERSION
+            and cached.get("sourceRevision") == revision):
         return LectureSummaryVariantResponse(
             lectureId=str(document.id),
             mode=payload.mode,
             explanationLevel=level,  # type: ignore[arg-type]
+            generationVersion=SUMMARY_VERSION, sourceRevision=revision, method=cached.get("method", ""),
             summary=str(cached.get("summary") or ""),
             keyTakeaways=list(cached.get("keyTakeaways") or []),
             sections=list(cached.get("sections") or []),
@@ -820,8 +827,15 @@ def summarize_lecture(
         explanation_level=level,
         client=gemini_client,
     )
+    # Merge against the latest variants, because a different mode can finish concurrently.
+    db.refresh(document, attribute_names=["summary_variants", "source_revision", "status", "is_archived"],
+               with_for_update=True)
+    if document.status != "ready" or document.is_archived or revision != document.source_revision:
+        raise HTTPException(409, "The lecture changed. Reopen it before generating another summary.")
+    variants = dict(document.summary_variants or {})
     updated_at = datetime.now(timezone.utc).isoformat()
     entry = {
+        "generationVersion": SUMMARY_VERSION, "sourceRevision": revision,
         **generated,
         "updatedAt": updated_at,
     }
@@ -838,6 +852,7 @@ def summarize_lecture(
         lectureId=str(document.id),
         mode=payload.mode,
         explanationLevel=level,  # type: ignore[arg-type]
+        generationVersion=SUMMARY_VERSION, sourceRevision=revision, method=entry.get("method", ""),
         summary=str(entry["summary"]),
         keyTakeaways=list(entry.get("keyTakeaways") or []),
         sections=list(entry.get("sections") or []),
@@ -946,10 +961,11 @@ def delete_lecture(
 
 @router.get("/{lecture_id}/revisions")
 def lecture_revisions(lecture_id: int, current_user: Annotated[User, Depends(get_current_user)],
-                      db: Annotated[Session, Depends(get_db)], before: int | None = None):
+                      db: Annotated[Session, Depends(get_db)], before: int | None = None,
+                      limit: int = Query(default=10, ge=1, le=10)):
     _get_owned_lecture_or_404(lecture_id, current_user.id, db)
     stmt = select(LectureRevision).where(LectureRevision.document_id == lecture_id)
     if before:
         stmt = stmt.where(LectureRevision.id < before)
-    rows = db.scalars(stmt.order_by(LectureRevision.id.desc()).limit(10))
+    rows = db.scalars(stmt.order_by(LectureRevision.id.desc()).limit(limit))
     return [{"id": row.id, "savedAt": row.created_at, "content": row.content} for row in rows]

@@ -97,9 +97,11 @@ const { chromium } = require("playwright-core");
     await page.getByText("Answer Breakdown").waitFor();
     console.log("Resume and submission passed");
     await go("/flashcards?lectureId=" + id);
-    await button("Reveal Answer").click();
+    await button("Reveal Answer").waitFor();
+    await page.keyboard.press("Space");
     const rated = page.waitForResponse(r => r.url().endsWith("/review") && r.ok());
-    await button(/3\. Good/).click();
+    await button(/3\. Good/).waitFor();
+    await page.keyboard.press("3");
     await rated;
     await button("Reveal Answer").waitFor();
     await go("/lectures/" + id);
@@ -121,9 +123,15 @@ const { chromium } = require("playwright-core");
     await reader.close();
     console.log("Anonymous reading and owner revocation passed");
     const rerun = page.waitForResponse(r => r.url().endsWith("/reprocess") && r.ok());
+    const reloaded = page.waitForResponse(async res =>
+      res.request().method()==="GET" && res.url().endsWith("/lectures/"+id) && res.ok() && (await res.json()).status==="ready",
+      {timeout:60000});
     await button("Reprocess").click();
     await rerun;
+    await reloaded;
     await page.locator("#summary-level").waitFor({timeout: 60000});
+    await page.getByText("Compare previous versions").click();
+    await button("Use earlier text in draft").waitFor();
     await go("/notes");
     await page.getByText(/Recall 4πr²/).first().waitFor();
     console.log("Card review and preservation after reprocessing passed");
@@ -138,13 +146,38 @@ const { chromium } = require("playwright-core");
     assert.match(archive.suggestedFilename(), /\.zip$/);
     console.log("Study archive download passed");
     await page.setViewportSize({width: 375, height: 812});
+    const barriers = [];
     for (const route of ["/dashboard", "/flashcards", "/tutor", "/notes", "/planner", "/progress"]) {
       await go(route);
       await page.locator("main h1").first().waitFor();
       await page.waitForTimeout(400);
       const width = await page.evaluate(() => document.documentElement.scrollWidth);
       assert(width <= 375, route + " overflows at " + width);
+      if (route === "/dashboard") {
+        const trigger = button("Open navigation menu");
+        await trigger.focus();
+        await page.keyboard.press("Enter");
+        await page.getByRole("dialog",{name:"Mobile navigation"}).waitFor();
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Escape");
+        await page.getByRole("dialog",{name:"Mobile navigation"}).waitFor({state:"hidden"});
+        assert(await trigger.evaluate(node => node === document.activeElement));
+      }
+      if(process.env.STUDY_A11Y) {
+        await page.addScriptTag({path:require.resolve("axe-core/axe.min.js")});
+        for(const dark of [false,true]){
+          await page.evaluate(dark=>document.documentElement.classList.toggle("dark", dark),dark);
+          await page.waitForTimeout(300);
+          const problems=await page.evaluate(async()=>{
+            const result=await window.axe.run(document,{runOnly:{type:"tag",values:["wcag2a","wcag2aa","wcag21a","wcag21aa"]}});
+            return result.violations.map(issue=>[issue.id,issue.nodes.length,issue.nodes.map(n=>[n.target.join(" ").slice(-90),n.failureSummary?.slice(-185)])]);
+          });
+          if(problems.length) barriers.push({route,dark,problems});
+        }
+      }
     }
+    if(barriers.length) console.log(JSON.stringify(barriers));
+    assert.equal(barriers.length, 0);
     await go("/materials");
     await button("Delete").click();
     const removed = page.waitForResponse(r => r.request().method() === "DELETE" &&

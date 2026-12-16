@@ -62,7 +62,7 @@ def _evaluate_question_answer(
     answer_text: str | None,
 ) -> QuizQuestionResultSchema:
     qtype = _normalize_qtype(getattr(question, "question_type", "mcq"))
-    topic = getattr(question, "topic", "") or ""
+    topic = getattr(question, "topic", "") or question.source_ref or ""
     options = list(question.options or [])
     canonical_text = getattr(question, "correct_answer", None) or (
         options[question.correct_index]
@@ -509,7 +509,7 @@ def submit_quiz_attempt(
         weak_topics=weak_topics,
         question_results=[r.model_dump(by_alias=True) for r in results],
     )
-    finish_practice(db, payload.task_id, current_user.id, quiz.document_id, "quiz")
+    finish_practice(db, payload.task_id, current_user.id, quiz.document_id, "quiz", quiz.id)
     db.add(attempt)
     if run:
         db.flush()

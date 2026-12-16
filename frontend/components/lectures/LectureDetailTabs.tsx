@@ -130,7 +130,7 @@ export default function LectureDetailTabs({
     const cacheKey = `${targetMode}:${targetLevel}`;
     const cachedVariant =
       variants[cacheKey];
-    if (!regenerate && cachedVariant) {
+    if (!regenerate && cachedVariant?.generationVersion && cachedVariant.sourceRevision === lecture.sourceRevision) {
       setActiveVariant(cachedVariant);
       return;
     }
@@ -179,6 +179,7 @@ export default function LectureDetailTabs({
     <Tabs defaultValue={typeof window === "undefined" ? "summary" : (location.hash.startsWith("#source-") || new URLSearchParams(location.search).has("reference")) ? "transcript" : new URLSearchParams(location.search).get("tab") || "summary"}
       onValueChange={value => {
         const url = new URL(location.href);
+        url.searchParams.delete("reference");
         url.searchParams.set("tab", String(value));
         url.hash = "";
         window.history.replaceState(null, "", url);
@@ -315,6 +316,9 @@ export default function LectureDetailTabs({
               </div>
             )}
 
+            {activeVariant?.method && <p className="text-xs text-muted-foreground">
+              {activeVariant.method} · Source revision {activeVariant.sourceRevision} · Generation version {activeVariant.generationVersion}
+            </p>}
             <p className="leading-7 text-foreground/90">{displayedSummary}</p>
 
             {activeVariant?.sections && activeVariant.sections.length > 0 && (

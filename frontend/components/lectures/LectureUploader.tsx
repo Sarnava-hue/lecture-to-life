@@ -30,6 +30,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
+import { setForeground } from "@/lib/job-watch";
 import { apiClient, extractApiErrorMessage, isMockModeEnabled } from "@/lib/api-client";
 import {
   fetchCourses,
@@ -143,6 +144,7 @@ function renderFileIcon(file: File) {
 export default function LectureUploader() {
   const mockMode = isMockModeEnabled();
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const batch = useRef<Set<string>>(new Set());
   const controllersRef = useRef<Record<string, AbortController>>({});
 
   const [queue, setQueue] = useState<QueuedFileItem[]>([]);
@@ -170,7 +172,9 @@ export default function LectureUploader() {
 
   useEffect(() => {
     const controllers = controllersRef.current;
+    const scheduled = batch.current;
     return () => {
+      scheduled.clear();
       for (const controller of Object.values(controllers)) {
         controller.abort();
       }
@@ -291,6 +295,7 @@ export default function LectureUploader() {
   }
 
   function removeItem(localId: string) {
+    batch.current.delete(localId);
     controllersRef.current[localId]?.abort();
     delete controllersRef.current[localId];
     setQueue((prev) => prev.filter((item) => item.localId !== localId));
@@ -362,7 +367,9 @@ export default function LectureUploader() {
         progress: 0,
       });
 
-      const finalStatus = await pollLectureStatus(uploadRes.lecture_id, {
+      // Free this transfer slot as soon as the server accepts the bytes.
+      setForeground(uploadRes.lecture_id, true);
+      void pollLectureStatus(uploadRes.lecture_id, {
         signal: controller.signal,
         onTick: (tick) => {
           updateItem(item.localId, {
@@ -374,24 +381,26 @@ export default function LectureUploader() {
             maxAttempts: tick.max_attempts ?? undefined,
           });
         },
-      });
+      }).then(finalStatus => {
+        if (finalStatus.status === "failed") {
+          updateItem(item.localId, {
+            status: "error",
+            error: finalStatus.error || "Processing failed on the server.",
+          });
+          return;
+        }
 
-      if (finalStatus.status === "failed") {
+        if (finalStatus.status !== "ready") {
+          updateItem(item.localId, { status: "watching" });
+          return;
+        }
         updateItem(item.localId, {
-          status: "error",
-          error: finalStatus.error || "Processing failed on the server.",
+          progress: 100,
+          status: "success",
         });
-        return;
-      }
-
-      if (finalStatus.status !== "ready") {
-        updateItem(item.localId, { status: "watching" });
-        return;
-      }
-      updateItem(item.localId, {
-        progress: 100,
-        status: "success",
-      });
+      }).catch(() => {
+        if (!controller.signal.aborted) updateItem(item.localId, {status:"watching"});
+      }).finally(() => setForeground(uploadRes.lecture_id, false));
     } catch (err) {
       if (controller.signal.aborted) {
         return;
@@ -421,9 +430,13 @@ export default function LectureUploader() {
     }
 
     const pending = queue.filter((item) => item.status === "idle");
+    const scheduled = batch.current;
+    pending.forEach(item => scheduled.add(item.localId));
     async function consumeQueue() {
       let item;
-      while ((item = pending.shift())) await processSingleItem(item);
+      while ((item = pending.shift())) {
+        if (scheduled.delete(item.localId)) await processSingleItem(item);
+      }
     }
     await Promise.all([consumeQueue(), consumeQueue(), consumeQueue()]);
   }

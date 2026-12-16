@@ -1,3 +1,4 @@
+import { clearJob, trackJob } from "@/lib/job-watch";
 import {
   ApiError,
   apiClient,
@@ -197,8 +198,7 @@ export async function fetchCurrentUser(): Promise<UserProfile> {
       preferredExplanationLevel: "Intermediate",
     };
   }
-  const response = await apiClient.get<UserProfile>(`${API_PREFIX}/auth/profile`);
-  return response.data;
+  return sharedRead("profile", async () => (await apiClient.get<UserProfile>(`${API_PREFIX}/auth/profile`)).data);
 }
 
 export async function downloadStudyArchive() {
@@ -308,6 +308,11 @@ export async function logoutAllSessions(
 }
 
 const inFlight = new Map<string, Promise<unknown>>();
+if (typeof window !== "undefined") {
+  for (const name of ["auth:updated","auth:unauthorized","lectures:updated","study:updated"]) {
+    window.addEventListener(name, () => inFlight.clear());
+  }
+}
 function sharedRead<T>(resource: string, load: () => Promise<T>): Promise<T> {
   const key = JSON.stringify([resource, getAccessToken()]);
   const pending = inFlight.get(key);
@@ -448,6 +453,7 @@ export async function uploadLecture(
       },
     }
   );
+  trackJob(response.data.lecture_id);
   dispatchWorkspaceEvent("lectures:updated");
   return response.data;
 }
@@ -468,6 +474,7 @@ export async function reprocessLecture(
     `${API_PREFIX}/lectures/${lectureId}/reprocess`,
     targets || transcript !== undefined ? { targets, transcript } : undefined
   );
+  trackJob(response.data.lecture_id);
   dispatchWorkspaceEvent("lectures:updated");
   return response.data;
 }
@@ -559,11 +566,12 @@ export async function pollLectureStatus(
       response.data.status === "ready" ||
       response.data.status === "failed"
     ) {
+      clearJob(lectureId);
       dispatchWorkspaceEvent("lectures:updated");
       return response.data;
     }
 
-    await delay(intervalMs, options?.signal);
+    await delay(document.hidden ? Math.max(10000, intervalMs) : intervalMs, options?.signal);
   }
 
   return {

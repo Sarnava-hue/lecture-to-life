@@ -11,7 +11,7 @@ import ReactFlow, {
   type Node,
 } from "reactflow";
 import "reactflow/dist/style.css";
-import { evidence, loadPositions, savePositions, type Positions } from "@/lib/map-layout";
+import { downloadMap, evidence, loadPositions, savePositions, type Positions } from "@/lib/map-layout";
 import type { ConceptEdgeData, ConceptNodeData, Lecture } from "@/types/study";
 
 export interface ConceptMapProps {
@@ -144,7 +144,8 @@ export default function ConceptMap({
         />
       </ReactFlow>
     </div>
-    <div className="flex gap-4 text-sm my-2 print:hidden">
+    <div className="flex flex-wrap gap-4 text-sm my-2 print:hidden">
+      {lecture && <button type="button" onClick={() => downloadMap(lecture, positions)}>Download SVG</button>}
       <button type="button" onClick={() => move({})}>Reset layout</button>
       <button type="button" onClick={() => window.print()}>Print map</button>
     </div>

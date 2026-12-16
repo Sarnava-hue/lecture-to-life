@@ -25,6 +25,9 @@ class SummarizeLectureRequest(BaseModel):
 
 
 class LectureSummaryVariantResponse(BaseModel):
+    generation_version: int | None = Field(default=None, alias="generationVersion")
+    source_revision: int | None = Field(default=None, alias="sourceRevision")
+    method: str = ""
     lecture_id: StrId = Field(alias="lectureId")
     mode: SummaryMode
     explanation_level: ExplanationLevel = Field(alias="explanationLevel")

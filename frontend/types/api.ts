@@ -230,7 +230,7 @@ export interface ReviewFlashcardRequest {
   eventId?: string;
   expectedUpdate?: string;
   flashcardId: string;
-  rating: "again" | "hard" | "good" | "easy";
+  rating: import("./generated").ReviewRating;
   nextMastery: FlashcardMastery;
   nextReviewLabel: string;
 }

@@ -4,10 +4,10 @@ import {useState} from "react";
 import {Button} from "@/components/ui/button";
 import {apiClient, extractApiErrorMessage} from "@/lib/api-client";
 import type {QuizQuestionResult, SubmitQuizResponse} from "@/types/api";
-import type {QuizQuestion} from "@/types/study";
+import type {Quiz, QuizQuestion} from "@/types/study";
 
-export default function AnswerReview({attempt, result, question, onChange}:{
-  attempt:SubmitQuizResponse; result: QuizQuestionResult; question: QuizQuestion; onChange:(value:SubmitQuizResponse)=>void;
+export default function AnswerReview({attempt, result, question, onChange, onPractice}:{
+  attempt:SubmitQuizResponse; result: QuizQuestionResult; question: QuizQuestion; onChange:(value:SubmitQuizResponse)=>void; onPractice:(value:Quiz)=>void;
 }) {
   const [message,setMessage]=useState("");
   const [busy,setBusy]=useState(false);
@@ -30,6 +30,16 @@ export default function AnswerReview({attempt, result, question, onChange}:{
     </div>}
     {result.selfAssessed && <p>Self-assessed</p>}
     {question.sourceDocumentId && <a className="underline" href={`/lectures/${question.sourceDocumentId}?reference=${encodeURIComponent(result.sourceRef)}`}>Check {result.sourceRef || "source"}</a>}
+    {!result.isCorrect && !result.needsReview && !result.disputed && !question.disputed && <div className="flex flex-wrap gap-2">
+      <Button size="sm" onClick={()=>void run(async()=>{
+        const {data}=await apiClient.post<Quiz>(`/api/v1/course-exams/practice/${attempt.attemptId}/${question.id}`);
+        onPractice(data);
+      })}>Try a new question</Button>
+      <Button size="sm" variant="outline" onClick={()=>void run(async()=>{
+        await apiClient.post(`/api/v1/course-exams/practice/${attempt.attemptId}/${question.id}?later=true`);
+        setMessage("Added a new question to Planner. Wait at least 24 hours for a delayed recall check.");
+      })}>Plan a later check</Button>
+    </div>}
     <details>
       <summary className="cursor-pointer">Report or correct this question</summary>
       <p className="my-2">The original answers remain in your history. Reporting or changing a key excludes scores for this version from automatic progress.</p>

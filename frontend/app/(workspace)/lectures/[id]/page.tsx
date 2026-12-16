@@ -18,6 +18,7 @@ import {
   Upload,
 } from "lucide-react";
 import LectureDetailTabs from "@/components/lectures/LectureDetailTabs";
+import RevisionCompare from "@/components/lectures/RevisionCompare";
 import SharePanel from "@/components/lectures/SharePanel";
 import MaterialPreviewDialog from "@/components/lectures/MaterialPreviewDialog";
 import { Badge } from "@/components/ui/badge";
@@ -58,7 +59,7 @@ export default function LectureDetailPage() {
     }
     const [loadedLecture, loadedCards, loadedJobs] = await Promise.all([
       fetchLectureById(id),
-      fetchFlashcards(id),
+      fetchFlashcards(id).catch(() => []),
       fetchLectureJobs(id).catch(() => [] as ProcessingJob[]),
     ]);
     setLecture(loadedLecture);
@@ -74,7 +75,7 @@ export default function LectureDetailPage() {
     let cancelled = false;
     void Promise.all([
       fetchLectureById(id),
-      fetchFlashcards(id),
+      fetchFlashcards(id).catch(() => []),
       fetchLectureJobs(id).catch(() => [] as ProcessingJob[]),
     ])
       .then(([loadedLecture, loadedCards, loadedJobs]) => {
@@ -157,8 +158,11 @@ export default function LectureDetailPage() {
     setRetrying(true);
     setActionError("");
     try {
-      await reprocessLecture(lecture.id, undefined, transcript);
-      await reloadSession();
+      const job = await reprocessLecture(lecture.id, undefined, transcript);
+      setLecture(current => current && current.id === lecture.id
+        ? {...current, status:"pending", progress:0, processingStage:"queued", latestJob:null}
+        : current);
+      if (job.status === "ready" || job.status === "failed") await reloadSession();
     } catch (err) {
       setActionError(extractApiErrorMessage(err).message);
     } finally {
@@ -383,6 +387,8 @@ export default function LectureDetailPage() {
           </form>
         </details>
       )}
+
+      {!mockMode && lecture.status === "ready" && <RevisionCompare key={"versions-" + lecture.id + lecture.latestJob?.id} lecture={lecture}/>}
 
       {actionError && (
         <div

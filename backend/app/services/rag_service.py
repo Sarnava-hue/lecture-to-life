@@ -5,7 +5,7 @@ from collections import Counter
 from contextlib import nullcontext
 from typing import Any, Literal
 
-from sqlalchemy import case, select, text
+from sqlalchemy import case, func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -164,8 +164,23 @@ def retrieve_relevant_chunks(
     terms = sorted(query_tokens, key=lambda t: (-len(t), t))[:12]
     weight = sum((case((LectureChunk.text.ilike(f"%{word}%"), 1), else_=0)
                   for word in terms), case((LectureChunk.id < 0, 1), else_=0))
-    rows = db.execute(stmt.order_by(weight.desc(), LectureChunk.chunk_index, LectureChunk.id).limit(64)).all()
-    has_embeddings = any(chunk.embedding for chunk, _ in rows)
+    if overview:
+        # Sample evenly across the ordered library. Fetch only the selected full rows.
+        ranked = stmt.with_only_columns(
+            LectureChunk.id,
+            func.ntile(min(64, max(1, top_k))).over(order_by=(
+                LectureChunk.document_id, LectureChunk.chunk_index, LectureChunk.id
+            )).label("bucket"),
+        ).subquery()
+        picks = select(case((ranked.c.bucket == min(64, max(1, top_k)), func.max(ranked.c.id)),
+                            else_=func.min(ranked.c.id))).group_by(ranked.c.bucket)
+        rows = db.execute(stmt.where(LectureChunk.id.in_(picks)).order_by(LectureChunk.id)).all()
+    else:
+        rows = db.execute(stmt.order_by(weight.desc(), LectureChunk.chunk_index, LectureChunk.id).limit(64)).all()
+    has_embeddings = not overview and any(chunk.embedding for chunk, _ in rows)
+    if not overview and rows and not has_embeddings and gemini_client is not False:
+        has_embeddings = bool(db.scalar(stmt.with_only_columns(LectureChunk.id).where(
+            LectureChunk.embedding_model == settings.GEMINI_EMBEDDING_MODEL).limit(1)))
     query_embedding: list[float] | None = None
     pgvec_sims: dict[int, float] = {}
     if has_embeddings:
