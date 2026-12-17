@@ -57,13 +57,17 @@ from app.schemas.notes import (
 from app.schemas.study import study_level
 from app.services import tag_service
 from app.services.analytics_service import get_lecture_counts
+from app.services.assessment import validate_items
 from app.services.captions import caption_segments
+from app.services.chunking_service import chunk_segments
 from app.services.diagram_sources import masks_for, panels, render_panel, selected_panel
 from app.services.gemini_service import (
     SUMMARY_VERSION,
+    GeneratedStudyBundle,
     generate_concept_map,
     generate_lecture_summary,
 )
+from app.services.study_publication import PublishChoices, card_keys, publish_study
 from app.utils.file_utils import (
     delete_stored_file,
     resolve_safe_stored_path,
@@ -79,6 +83,7 @@ router = APIRouter(
 
 
 class ReprocessLectureRequest(BaseModel):
+    review_changes: bool = Field(default=False, alias="reviewChanges")
     transcript: str | None = Field(default=None, max_length=settings.MAX_EXTRACTED_CHARS)
     targets: list[GenerationTarget] | None = None
 
@@ -757,6 +762,19 @@ def reprocess_lecture(
             prior.completed_at = now
             prior.error_message = "Timed out. Replaced by a new processing request."
 
+    reviewing = bool(payload and payload.review_changes and document.extracted_text)
+    if document.is_archived:
+        raise HTTPException(409, "Restore the lecture before reprocessing it.")
+    previous = db.scalar(select(ProcessingJob).where(ProcessingJob.document_id == lecture_id)
+                         .order_by(ProcessingJob.id.desc()).limit(1))
+    if previous and (previous.details or {}).get("awaitingReview"):
+        raise HTTPException(409, "Apply or discard the pending study update before reprocessing.")
+    supplied = document.transcript_override
+    recovered = previous and previous.status == "failed" and previous.details.get("reviewChanges") and previous.proposal
+    if recovered:
+        supplied = previous.proposal["transcript"]
+        reviewing = True
+        previous.proposal = None
     if payload and "transcript" in payload.model_fields_set:
         if payload.transcript is not None and (not payload.transcript.strip() or "\x00" in payload.transcript):
             raise HTTPException(422, "Provide readable transcript text.")
@@ -765,10 +783,14 @@ def reprocess_lecture(
                 caption_segments(payload.transcript, lecture_id)
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from exc
-        document.transcript_override = payload.transcript.strip() if payload.transcript else None
+        supplied = payload.transcript.strip() if payload.transcript else None
 
-    if payload and payload.targets is not None:
-        document.targets = list(payload.targets)
+    targets = list(payload.targets if payload and payload.targets is not None else document.targets or [])
+    if recovered and (not payload or payload.targets is None):
+        targets = previous.details["targets"]
+    if not reviewing:
+        document.transcript_override = supplied
+        document.targets = targets
 
     document.status = "pending"
     document.progress = 0
@@ -784,7 +806,10 @@ def reprocess_lecture(
         attempts=0,
         max_attempts=max(1, settings.CELERY_TASK_MAX_RETRIES + 1),
         queue_backend="background",
-        details={"targets": list(document.targets or []), "localOnly": current_user.local_only, "requestId": request.state.request_id},
+        proposal={"transcript": supplied} if reviewing else None,
+        details={"targets": targets, "reviewChanges": reviewing,
+                 "localOnly": current_user.local_only or bool(recovered and previous.details.get("localOnly")),
+                 "requestId": request.state.request_id},
     )
     db.add(job)
     db.commit()
@@ -808,6 +833,90 @@ def reprocess_lecture(
         job_id=str(job.id),
         message="Lecture queued for reprocessing.",
     )
+
+
+def _pending_update(db: Session, document: Document) -> ProcessingJob:
+    job = db.scalar(select(ProcessingJob).where(
+        ProcessingJob.document_id == document.id, ProcessingJob.user_id == document.user_id
+    ).order_by(ProcessingJob.id.desc()).limit(1).with_for_update())
+    if (not job or job.status != "ready" or document.status != "ready" or document.is_archived
+            or not job.details.get("awaitingReview") or not job.proposal):
+        raise HTTPException(409, "No current draft. Reload the lecture to see the latest changes.")
+    return job
+
+
+@router.get("/{lecture_id}/proposal")
+def preview_study_update(
+    lecture_id: int,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    document = _get_owned_lecture_or_404(lecture_id, current_user.id, db)
+    job = _pending_update(db, document)
+    draft = job.proposal
+    targets = job.details["targets"]
+    bundle = GeneratedStudyBundle.model_validate(draft["bundle"])
+    existing = card_keys(db, document)
+    questions = validate_items(
+        [q.model_dump() for q in bundle.quiz.questions] if bundle.quiz else [],
+        {s["reference"] for s in draft["segments"] if s.get("reference")},
+    )
+    return {
+        "jobId": job.id, "expectedUpdate": format_uploaded_at(document.updated_at),
+        "sourceChanged": draft["text"] != document.extracted_text,
+        "segments": draft["segments"],
+        "summary": (bundle.summary or draft["text"][:400].strip()) if "summary" in targets else None,
+        "takeaways": bundle.key_takeaways if "summary" in targets else [],
+        "concepts": [node.label for node in bundle.concept_nodes] if "conceptMap" in targets else [],
+        "cards": [{"index": i, "front": c.front, "back": c.back, "source": c.source_ref,
+                   "duplicate": (c.front.strip(), c.back.strip(), c.source_ref[:255]) in existing}
+                  for i, c in enumerate(bundle.flashcards)] if "flashcards" in targets else [],
+        "questions": [q["question"] for q in questions] if "quiz" in targets else [],
+    }
+
+
+@router.post("/{lecture_id}/proposal", status_code=204)
+def resolve_study_update(
+    lecture_id: int,
+    payload: PublishChoices,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    document = _get_owned_lecture_or_404(lecture_id, current_user.id, db)
+    db.refresh(document, with_for_update=True)
+    job = _pending_update(db, document)
+    draft = job.proposal
+    if (job.id != payload.job_id or payload.expected_update != format_uploaded_at(document.updated_at)
+            or document.source_revision != draft["baseRevision"]):
+        raise HTTPException(409, "The lecture changed. Reload and review the current version.")
+    retained = []
+    if not payload.discard:
+        targets = job.details["targets"]
+        bundle = GeneratedStudyBundle.model_validate(draft["bundle"])
+        if (((payload.summary or payload.note) and "summary" not in targets)
+                or (payload.concept_map and ("conceptMap" not in targets or not bundle.concept_nodes))
+                or (payload.quiz and ("quiz" not in targets or not bundle.quiz))
+                or (payload.cards and "flashcards" not in targets)
+                or any(i < 0 or i >= len(bundle.flashcards) for i in payload.cards)):
+            raise HTTPException(422, "Select only available draft items.")
+        if draft["text"] != document.extracted_text:
+            if not payload.summary and document.summary:
+                retained.append("summary")
+            if not payload.concept_map and document.concept_nodes:
+                retained.append("concept map")
+        document.transcript_override = draft["transcript"]
+        document.targets = targets
+        chunks = chunk_segments(draft["segments"])
+        if len(chunks) != len(draft["embeddings"]):
+            raise HTTPException(409, "The indexing format changed. Discard this draft and regenerate.")
+        publish_study(db, document, bundle, targets, draft["text"], draft["segments"],
+                      draft["duration"], chunks, draft["embeddings"], draft["model"], draft["level"], payload)
+    job.details = {**job.details, "awaitingReview": False, "retained": retained,
+                   "revision": document.source_revision,
+                   "decision": "discarded" if payload.discard else "published"}
+    job.proposal = None
+    db.commit()
+    return Response(status_code=204)
 
 
 @router.post("/{lecture_id}/summarize", response_model=LectureSummaryVariantResponse)

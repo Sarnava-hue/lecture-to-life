@@ -462,7 +462,8 @@ export async function uploadLecture(
 export async function reprocessLecture(
   lectureId: string,
   targets?: GenerationTarget[],
-  transcript?: string | null
+  transcript?: string | null,
+  reviewChanges = false
 ): Promise<UploadLectureResponse> {
   if (isMockModeEnabled()) {
     return {
@@ -473,7 +474,7 @@ export async function reprocessLecture(
   }
   const response = await apiClient.post<UploadLectureResponse>(
     `${API_PREFIX}/lectures/${lectureId}/reprocess`,
-    targets || transcript !== undefined ? { targets, transcript } : undefined
+    targets || transcript !== undefined || reviewChanges ? { targets, transcript, reviewChanges } : undefined
   );
   trackJob(response.data.lecture_id);
   dispatchWorkspaceEvent("lectures:updated");
@@ -1207,6 +1208,13 @@ export async function generateFlashcards(
 
 export async function deleteFlashcard(id: string) {
   if (!isMockModeEnabled()) await apiClient.delete(`${API_PREFIX}/flashcards/${id}`);
+}
+
+export async function mergeFlashcards(cards: Flashcard[], keep: string): Promise<Flashcard> {
+  const versions = Object.fromEntries(cards.map(card => [card.id, card.updatedAt]));
+  const response = await apiClient.post<Flashcard>(`${API_PREFIX}/flashcards/decks/merge`, {versions, keep});
+  dispatchWorkspaceEvent("study:updated");
+  return response.data;
 }
 
 export async function organizeFlashcards(

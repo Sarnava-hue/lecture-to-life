@@ -291,7 +291,7 @@ export default function LectureLibrary() {
                           : undefined
                       }
                     >
-                      {statusLabel[lecture.status]}
+                      {lecture.latestJob?.details?.awaitingReview ? "Review draft" : statusLabel[lecture.status]}
                       {(lecture.status === "pending" ||
                         lecture.status === "processing") &&
                       lecture.processingStage

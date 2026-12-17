@@ -2,20 +2,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import settings
 from app.db.session import SessionLocal
-from app.models.document import Document, LectureRevision
-from app.models.flashcard import Flashcard
-from app.models.lecture_chunk import LectureChunk
+from app.models.document import Document
 from app.models.processing_job import ProcessingJob
-from app.models.quiz import Quiz, QuizQuestion
-from app.models.study_note import StudyNote
 from app.models.user import User
 from app.schemas.study import study_level
-from app.services.assessment import validate_items
 from app.services.chunking_service import chunk_segments
 from app.services.extraction_service import (
     ExtractionLimit,
@@ -25,11 +20,10 @@ from app.services.extraction_service import (
 )
 from app.services.gemini_service import (
     SUMMARY_VERSION,
-    build_deterministic_study_note,
     embed_texts,
     generate_study_bundle,
-    sample_sections,
 )
+from app.services.study_publication import publish_study
 from app.utils.file_utils import resolve_safe_stored_path
 
 
@@ -118,7 +112,8 @@ def _run_single_attempt(
         job.error_message = None
         if job.started_at is None:
             job.started_at = now
-        supplied = document.transcript_override
+        reviewing = bool((job.details or {}).get("reviewChanges"))
+        supplied = job.proposal["transcript"] if reviewing else document.transcript_override
         original_duration = document.duration
         storage_path, source_type, mime = document.storage_path, document.source_type, document.content_type
         db.commit()
@@ -193,7 +188,7 @@ def _run_single_attempt(
                 owner.preferred_quiz_difficulty if owner else "Medium"
             )
 
-            targets = list(document.targets if document.targets is not None else ["summary"])
+            targets = list(job.details["targets"] if reviewing else document.targets if document.targets is not None else ["summary"])
             title, subject = document.title or document.filename, document.subject or "General"
             db.commit()
             bundle = generate_study_bundle(
@@ -212,171 +207,21 @@ def _run_single_attempt(
             job = db.get(ProcessingJob, resolved_job_id, populate_existing=True)
             if not document or not job or job.status != "processing" or job.attempts != attempt:
                 return resolved_job_id
-            if document.extracted_text:
-                db.add(LectureRevision(document_id=lecture_id, content={
-                    field: getattr(document, field) for field in (
-                        "extracted_text", "segments", "summary", "key_takeaways", "summary_variants",
-                        "concept_nodes", "concept_edges", "duration"
-                    )
-                }))
-            if document.extracted_text != extracted_text or not document.source_revision:
-                document.source_revision += 1
-            document.extracted_text = extracted_text
-            document.segments = segments
-            document.duration = duration
-            # Replace existing chunks cleanly so reprocessing never duplicates RAG index rows.
-            db.execute(
-                delete(LectureChunk).where(LectureChunk.document_id == document.id)
-            )
-            for chunk_data, vector in zip(raw_chunks, embeddings):
-                db.add(
-                    LectureChunk(
-                        document_id=document.id,
-                        user_id=document.user_id,
-                        chunk_index=chunk_data["chunk_index"],
-                        segment_id=chunk_data["segment_id"],
-                        label=chunk_data["label"],
-                        reference=chunk_data["reference"],
-                        text=chunk_data["text"],
-                        embedding=vector,
-                        embedding_model=settings.GEMINI_EMBEDDING_MODEL if vector else None,
-                    )
-                )
-
-
-            document.summary = (
-                bundle.summary
-                or (extracted_text[:400].strip() if extracted_text else "")
-                or f"Uploaded {document.source_type.upper()} file ready for study."
-            ) if "summary" in targets else ""
-            document.key_takeaways = list(bundle.key_takeaways) if "summary" in targets else []
-            if "conceptMap" in targets and bundle.concept_nodes:
-                document.concept_nodes = [n.model_dump() for n in bundle.concept_nodes]
-                document.concept_edges = [e.model_dump() for e in bundle.concept_edges]
-
-            # Existing cards and assessments are learner-owned, including generated ones.
-            # Re-indexing never resets their IDs, schedules or attempts.
-            if "flashcards" in targets and not db.scalar(
-                select(Flashcard.id).where(Flashcard.document_id == lecture_id).limit(1)
-            ):
-                for card in bundle.flashcards:
-                    db.add(
-                        Flashcard(
-                            user_id=document.user_id,
-                            document_id=document.id,
-                            source_revision=document.source_revision,
-                            front=card.front,
-                            back=card.back,
-                            hint=card.hint,
-                            source_ref=card.source_ref[:255],
-                            mastery="new",
-                            next_review_label="New card",
-                        )
-                    )
-
-            questions = validate_items(
-                [q.model_dump() for q in bundle.quiz.questions] if bundle.quiz else [],
-                {s["reference"] for s in segments if s.get("reference")},
-            )
-            if ("quiz" in targets and bundle.quiz and questions
-                    and not db.scalar(select(Quiz.id).where(Quiz.document_id == lecture_id).limit(1))):
-                quiz = Quiz(
-                    user_id=document.user_id,
-                    document_id=document.id,
-                    title=bundle.quiz.title[:255],
-                    difficulty=bundle.quiz.difficulty,
-                    estimated_minutes=bundle.quiz.estimated_minutes,
-                )
-                db.add(quiz)
-                db.flush()
-                for q_index, q in enumerate(questions):
-                    db.add(
-                        QuizQuestion(
-                            quiz_id=quiz.id,
-                            source_revision=document.source_revision,
-                            source_document_id=document.id,
-                            question_index=q_index,
-                            question=q["question"],
-                            options=list(q["options"]),
-                            correct_index=q["correct_index"],
-                            explanation=q["explanation"],
-                            source_ref=q["source_ref"][:255],
-                        )
-                    )
-
             completed_at = datetime.now(timezone.utc)
-            default_sections = [
-                {
-                    "heading": str(seg.get("label") or f"Section {idx}"),
-                    "content": str(seg.get("text") or "")[:360].strip(),
-                    "sourceRef": str(seg.get("reference") or ""),
+            existing_note = False
+            if reviewing:
+                # Never expose private drafts, answer keys or vectors via the job details API.
+                job.proposal = {
+                    "transcript": supplied, "text": extracted_text, "segments": segments,
+                    "duration": duration, "bundle": bundle.model_dump(mode="json"),
+                    "level": explanation_level, "baseRevision": document.source_revision,
+                    "embeddings": embeddings, "model": settings.GEMINI_EMBEDDING_MODEL,
                 }
-                for idx, seg in enumerate(sample_sections(segments, 10), start=1)
-                if str(seg.get("text") or "").strip()
-            ]
-            detailed_variant = {
-                "generationVersion": SUMMARY_VERSION,
-                "method": bundle.method,
-                "sourceRevision": document.source_revision,
-                "mode": "detailed",
-                "explanationLevel": explanation_level,
-                "summary": document.summary,
-                "keyTakeaways": list(document.key_takeaways or []),
-                "sections": default_sections,
-                "updatedAt": completed_at.isoformat(),
-            }
-            document.summary_variants = {
-                "detailed": detailed_variant,
-                f"detailed:{explanation_level}": detailed_variant,
-            } if "summary" in targets else {}
-
-            note_payload = build_deterministic_study_note(
-                title=document.title or document.filename,
-                subject=document.subject or "General",
-                summary_text=document.summary,
-                key_takeaways=list(document.key_takeaways or []),
-                segments=segments,
-                summary_mode="detailed",
-                explanation_level=explanation_level,
-            )
-            existing_note = db.scalar(
-                select(StudyNote)
-                .where(
-                    StudyNote.document_id == document.id,
-                    StudyNote.user_id == document.user_id,
-                    StudyNote.trashed_at.is_(None),
+            else:
+                existing_note = publish_study(
+                    db, document, bundle, targets, extracted_text, segments, duration,
+                    raw_chunks, embeddings, settings.GEMINI_EMBEDDING_MODEL, explanation_level,
                 )
-                .order_by(StudyNote.id.asc())
-            )
-            if "summary" in targets and existing_note is None:
-                db.add(
-                    StudyNote(
-                        user_id=document.user_id,
-                        document_id=document.id,
-                        source_revision=document.source_revision,
-                        title=note_payload["title"][:255],
-                        summary_mode=note_payload["summary_mode"],
-                        explanation_level=note_payload["explanation_level"],
-                        summary_text=note_payload["summary_text"],
-                        sections=note_payload["sections"],
-                        definitions=note_payload["definitions"],
-                        important_concepts=note_payload["important_concepts"],
-                        formulas=note_payload["formulas"],
-                        examples=note_payload["examples"],
-                        comparisons=note_payload["comparisons"],
-                        advantages_disadvantages=note_payload[
-                            "advantages_disadvantages"
-                        ],
-                        key_facts=note_payload["key_facts"],
-                        exam_points=note_payload["exam_points"],
-                        revision_points=note_payload["revision_points"],
-                        source_references=note_payload["source_references"],
-                        highlights=[],
-                        annotations=[],
-                        custom_markdown="",
-                    )
-                )
-
             document.status = "ready"
             document.progress = 100
             document.error_message = None
@@ -397,7 +242,8 @@ def _run_single_attempt(
                 "sampledSections": min(48, len(segments)),
                 "model": settings.GEMINI_MODEL if bundle.method == "AI" else None,
                 "embeddingCoverage": sum(bool(v) for v in embeddings),
-                "notesMethod": ("Preserved" if existing_note else "Source excerpts" if "summary" in targets else None),
+                "notesMethod": ("Awaiting review" if reviewing else "Preserved" if existing_note else "Source excerpts" if "summary" in targets else None),
+                "awaitingReview": reviewing,
             }
             db.commit()
             return resolved_job_id
@@ -415,8 +261,11 @@ def _run_single_attempt(
             can_retry = (not is_permanent) and (attempt < max_attempts)
 
             if document is not None:
-                document.status = "pending" if can_retry else "failed"
-                document.progress = 0
+                keep_published = bool(job.details.get("reviewChanges") and document.extracted_text and not can_retry)
+                document.status = "pending" if can_retry else "ready" if keep_published else "failed"
+                document.progress = 100 if keep_published else 0
+                if not can_retry:
+                    job.proposal = None
                 document.error_message = message
             if job is not None:
                 job.attempts = max(int(job.attempts or 0), attempt)

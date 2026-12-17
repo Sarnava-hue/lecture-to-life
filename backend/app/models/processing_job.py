@@ -106,3 +106,5 @@ class ProcessingJob(Base):
     )
 
     document = relationship("Document", back_populates="processing_jobs")
+    # Hidden from job status, library and archive queries. Only the owner can preview a draft.
+    proposal: Mapped[dict[str, Any] | None] = mapped_column(JSONVariant, deferred=True)

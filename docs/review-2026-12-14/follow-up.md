@@ -4,9 +4,17 @@ The [first implementation report](implementation.md) records the baseline at `42
 
 ## Start here
 
-1. Back up the database and original uploads together before upgrading an existing installation. Run `python -m alembic upgrade head` then `python -m alembic check` from `backend` using the project's Python environment. Upgrade through `f20261215a03` and `f20261215a04` for sharing, recall and linked practice tasks. Restart API and worker together. Downgrading drops the new fields and tables.
+1. Back up the database and original uploads together before upgrading an existing installation. Run `python -m alembic upgrade head` then `python -m alembic check` from `backend` using the project's Python environment. The latest migration, `f20261217a05`, adds private drafts and review history after the sharing, recall and practice migrations. Restart API and worker together. Downgrading drops the new fields and tables.
 2. For a separate local test installation use the [Windows Docker walkthrough](../windows-docker.md). The [original course](../../examples/water-cycle/README.md) includes three lectures, syllabus, labeled diagram, an optional OCR transcript and expected results.
 3. For privacy, use local-only processing and review every passage before sharing. Anyone who has a live link can copy its contents.
+
+## Changes verified on 17 December
+
+- **LTL-002, 032 and 085.** Reprocessing a ready lecture in the app creates a private draft. Compare transcripts, choose a summary and map, optionally create a separate notebook or quiz, and select individual cards. Publishing replaces the transcript and search index in the same transaction. Discarding keeps the published version. The server checks ownership, job identity and lecture version. Existing cards, notes, bookmarks and quiz attempts remain available. The [publication tests](../../backend/tests/test_publication.py) cover stale choices, failure and recovery. API integrations must send `reviewChanges: true` to request review on an existing lecture.
+- **LTL-065 and 089.** In Organize cards, select identical copies and choose which schedule to keep. Merging combines recorded reviews and bookmarks and permanently removes the extra copies. Different lectures, source revisions, references or card content block the merge. The [history tests](../../backend/tests/test_review_history.py) check conflicts and duplicate deliveries. Existing receipts without a recorded rating remain labeled as earlier reviews. Review history follows the card, including archive visibility and permanent deletion.
+- **LTL-042 and 089.** Opt into offline ratings on a private device. Reconnect in Flashcards to upload the pending events in sequence. A conflicting review can be kept as history only or discarded. A second signed-in browser can refresh history after sync. Signing out clears pending ratings. The page must already be loaded for offline practice. A downloaded HTML deck stays independent.
+- **LTL-027 through 029, 050 and 052.** Compose waits for a response from the specific Celery worker. The [worker check](../../scripts/verify_worker.py) simulates an expired lease with an unpublished local-only transcript. It delivers the replacement four times and sends the original late through Redis. The PostgreSQL run retained the published text and produced one completed replacement with the expected draft. Run this only against a disposable test stack.
+- **LTL-051.** In an isolated PostgreSQL 16 restore from a synthetic course snapshot, the counts matched for four users, six documents, three edited notes, six review events and three attempts. All six restored originals matched their SHA-256 database hashes. Database creation, restore, file copy and verification took 3.13 seconds locally. This small exercise excludes backup time.
 
 ## Previously deferred features
 
@@ -50,6 +58,19 @@ In Library → Organize, open Subjects, Courses & Folders. Select a subject to r
 
 ## Reproducible evidence
 
+On 17 December the Windows run passed 89 backend tests and 34 frontend tests, Ruff, ESLint, TypeScript and a production build. The backend emitted one Starlette test-client deprecation warning. Both a production build with automated accessibility scans and the development client completed the Chrome study journey using Docker Desktop, PostgreSQL, Redis and Celery. Two offline ratings on distinct cards appeared once each alongside the online rating in another authenticated session. The demo database upgraded from `f20261215a04` to `f20261217a05` with no schema drift.
+
+The [mobile dashboard check](../../scripts/study-performance.cjs) runs three signed-in loads with a fresh account, disabled HTTP cache, 375 × 812 viewport, 3× CPU slowdown, 80 ms latency and 10 Mbps download. The table shows local medians on 17 December. CI allows extra time for shared runners. The menu time includes automation overhead. Layout shift sums shifts without recent input until the network settles.
+
+| LTL-083 metric | Local median | CI ceiling |
+| --- | ---: | ---: |
+| Navigation to visible sample action | 1,565 ms | 6,000 ms |
+| Open mobile menu | 202 ms | 1,000 ms |
+| Transferred bytes through network idle | 526,116 | 1,100,000 |
+| Sum of unexpected layout shifts | 0.079 | 0.20 |
+
+One unthrottled upload per synthetic fixture took 2.57 s for text, 2.49 s for PDF and 2.43 s for captioned WAV to display the study link. An unreadable PNG displayed Retry after 2.47 s. These times include UI polling. The browser check logs each result and allows up to 60 seconds for each fixture. These are individual local observations and cannot predict throughput on a campus network.
+
 On 16 December the local run passed 84 backend tests, 32 frontend tests, Ruff, ESLint, TypeScript, the production build and the Alembic schema check. The backend run emitted a Starlette test-client deprecation warning. The Chrome journey checked a synthetic account, keyboard interactions, 375-pixel layout and automated accessibility rules on six routes in both light and dark themes. It also tested scoped diagram labels, deck moves, nested folders, archiving, restoration and caption-based seeking. Local Chrome used the background worker. See [GitHub Actions](https://github.com/Sarnava-hue/lecture-to-life/actions) for the separate Docker and Celery runs.
 
 The [four-format test](../../backend/tests/test_course_formats.py) uses the same three facts in a text file, a three-page PDF, an interleaved Word table and a minimal slide package with reordered slides. For each format, the test checked all three source terms in order, matched all three tutor quotes to the extracted segments, confirmed abstention on one missing term and checked distinct question stems, option uniqueness, answer-key alignment and scoring of the first option. This is a deterministic local check with synthetic material. It does not establish the quality of a live provider.
@@ -69,4 +90,4 @@ The benchmark uses distinct synthetic identifiers and one absent term at each si
 
 ## Limits of verification
 
-The original report remains the record for items outside this change set. A real classroom study, assistive technology and physical-device checks, cloud-model quality, provider deletion, real mail deliverability, converter isolation, multi-worker fault injection and production load remain unverified. Per-artifact merge after reprocessing, automatic consolidation of duplicate review histories and full offline history sync across devices remain outside the current implementation. A real deployment still needs operator decisions on credentials, backup retention, alerts and access. These synthetic results cannot establish that all 91 acceptance criteria passed.
+The original report remains the record for items outside this change set. A real classroom study, assistive technology and physical-device checks, cloud-model quality, provider deletion, real mail deliverability, converter isolation, abrupt termination across multiple worker hosts and production load remain unverified. A real deployment still needs operator decisions on credentials, backup retention, alerts and access. These synthetic results cannot establish that all 91 acceptance criteria passed.

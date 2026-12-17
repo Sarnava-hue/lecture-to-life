@@ -24,7 +24,12 @@ class ReviewReceipt(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     event_id: Mapped[str] = mapped_column(String(64))
-    card_id: Mapped[int] = mapped_column(ForeignKey("flashcards.id", ondelete="CASCADE"))
+    card_id: Mapped[int] = mapped_column(ForeignKey("flashcards.id", ondelete="CASCADE"), index=True)
+    rating: Mapped[str | None] = mapped_column(String(12))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    interval_days: Mapped[int | None]
+    original_card_id: Mapped[int | None]
+    applied_version: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

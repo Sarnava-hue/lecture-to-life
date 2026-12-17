@@ -130,9 +130,14 @@ def recover_stalled_jobs(session_factory, enqueue, *, now=None) -> int:
             old.error_message = "Processing stopped before completion."
             details = old.details or {}
             retries = int(details.get("recoveries", 0))
+            preview = bool(details.get("reviewChanges"))
+            proposal = old.proposal if preview else None
+            old.proposal = None
             doc.progress = 0
             if retries >= settings.CELERY_TASK_MAX_RETRIES:
-                doc.status = "failed"
+                doc.status = "ready" if preview and doc.extracted_text else "failed"
+                if doc.status == "ready":
+                    doc.progress = 100
                 doc.error_message = "Processing timed out repeatedly. Check the source and retry."
                 db.commit()
                 continue
@@ -140,7 +145,9 @@ def recover_stalled_jobs(session_factory, enqueue, *, now=None) -> int:
             replacement = ProcessingJob(
                 user_id=doc.user_id, document_id=lecture_id, job_type=old.job_type,
                 status="pending", stage="queued", queue_backend="celery", max_attempts=old.max_attempts,
-                details={"localOnly": bool(details.get("localOnly")), "targets": doc.targets,
+                proposal=proposal,
+                details={"localOnly": bool(details.get("localOnly")), "targets": details.get("targets", doc.targets),
+                         "reviewChanges": preview,
                          "recoveries": retries + 1, "replaces": old.id},
             )
             db.add(replacement)

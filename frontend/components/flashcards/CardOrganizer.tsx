@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { extractApiErrorMessage } from "@/lib/api-client";
 import { pendingReviews } from "@/lib/offline-reviews";
-import { organizeFlashcards } from "@/lib/services/study-service";
+import { mergeFlashcards, organizeFlashcards } from "@/lib/services/study-service";
 import type { Flashcard } from "@/types/study";
 
 const normalize = (text: string) => text.trim().toLowerCase().replace(/\s+/g, " ");
@@ -15,12 +15,13 @@ export default function CardOrganizer({ cards, decks, close, onSaved }: {
   cards: Flashcard[];
   decks: string[];
   close: () => void;
-  onSaved: (saved: Flashcard[], destination?: string) => void;
+  onSaved: (saved: Flashcard[], destination?: string, removed?: string[]) => void;
 }) {
   const [search, setSearch] = useState("");
   const [duplicate, setDuplicate] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [destination, setDestination] = useState("");
+  const [keep, setKeep] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const matches = useMemo(() => {
@@ -40,12 +41,19 @@ export default function CardOrganizer({ cards, decks, close, onSaved }: {
   const chosen = matches.filter(card => selected.includes(card.id));
   const target = destination.trim();
 
-  async function apply(action: "move" | "suspend" | "resume") {
+  async function apply(action: "move" | "suspend" | "resume" | "merge") {
     if (busy || !chosen.length) return;
     setBusy(true);
     try {
       if (!navigator.onLine || pendingReviews().length) {
         setError("Go online and sync pending ratings before organizing cards.");
+        return;
+      }
+      if (action === "merge") {
+        if (!chosen.some(card => card.id === keep) ||
+          !window.confirm(`Keep the chosen schedule and merge the history and bookmarks of ${chosen.length} cards? The other copies will be removed permanently.`)) return;
+        const saved = await mergeFlashcards(chosen, keep);
+        onSaved([saved], undefined, chosen.filter(card => card.id !== keep).map(card => card.id));
         return;
       }
       const name = action === "move" ? target : undefined;
@@ -102,6 +110,17 @@ export default function CardOrganizer({ cards, decks, close, onSaved }: {
               </label>
             ))}
           </div>
+          {duplicate && chosen.length > 1 && <div className="space-y-2 rounded-lg border p-3">
+            <p>Merge identical copies from the same lecture and source. Keep one schedule and combine their recorded reviews and bookmarks.</p>
+            <select className="h-10 w-full rounded-lg border bg-background px-2" aria-label="Schedule to keep"
+              value={chosen.some(c => c.id === keep) ? keep : ""} onChange={event => setKeep(event.target.value)}>
+              <option value="">Choose the copy to keep</option>
+              {chosen.map(c => <option key={c.id} value={c.id}>
+                {c.deck} · {c.suspended ? "Suspended" : c.nextReviewLabel} · {c.repetitions ?? 0} repetitions · #{c.id}
+              </option>)}
+            </select>
+            <Button disabled={!chosen.some(c => c.id === keep)} onClick={() => void apply("merge")}>Merge identical cards</Button>
+          </div>}
           <div className="flex flex-wrap gap-2">
             <Input aria-label="Destination deck" className="min-w-32 flex-1" list="deck-choices"
               placeholder="New or existing deck" maxLength={100} value={destination}

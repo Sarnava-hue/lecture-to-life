@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import LectureDetailTabs from "@/components/lectures/LectureDetailTabs";
 import RevisionCompare from "@/components/lectures/RevisionCompare";
+import StudyUpdate from "@/components/lectures/StudyUpdate";
 import SharePanel from "@/components/lectures/SharePanel";
 import MaterialPreviewDialog from "@/components/lectures/MaterialPreviewDialog";
 import { transcriptDraft } from "@/lib/recording";
@@ -160,7 +161,7 @@ export default function LectureDetailPage() {
     setRetrying(true);
     setActionError("");
     try {
-      const job = await reprocessLecture(lecture.id, undefined, transcript);
+      const job = await reprocessLecture(lecture.id, undefined, transcript, lecture.status === "ready");
       setLecture(current => current && current.id === lecture.id
         ? {...current, status:"pending", progress:0, processingStage:"queued", latestJob:null}
         : current);
@@ -221,6 +222,8 @@ export default function LectureDetailPage() {
   }
 
   const latestJob = lecture.latestJob ?? jobs[0] ?? null;
+  const hasDraft = Boolean(latestJob?.details?.awaitingReview);
+  const retained = latestJob?.details?.retained;
 
   return (
     <div className="space-y-6">
@@ -286,7 +289,7 @@ export default function LectureDetailPage() {
               variant="outline"
               size="sm"
               disabled={
-                retrying ||
+                retrying || hasDraft ||
                 ((lecture.status === "pending" || lecture.status === "processing") && !latestJob?.canRecover)
               }
               onClick={() => void handleRetry()}
@@ -363,8 +366,15 @@ export default function LectureDetailPage() {
         </div>
       )}
 
-      {!mockMode && (lecture.status === "ready" || lecture.status === "failed") && (
-        <details key={lecture.id + lecture.latestJob?.id} className="rounded-xl border bg-card px-4 py-3 text-sm">
+      {hasDraft && <StudyUpdate key={"draft-" + latestJob?.id} lecture={lecture} reload={reloadSession} />}
+      {lecture.status === "ready" && latestJob?.status === "failed" && (
+        <p role="alert">The update failed. Your published version is still available. {lecture.errorMessage}</p>
+      )}
+      {Array.isArray(retained) && retained.length > 0 && (
+        <p role="status">The {retained.join(" and ")} still refer to an earlier transcript.</p>
+      )}
+      {!mockMode && !hasDraft && (lecture.status === "ready" || lecture.status === "failed") && (
+        <details key={`correction-${lecture.id}-${lecture.latestJob?.id}`} className="rounded-xl border bg-card px-4 py-3 text-sm">
           <summary className="cursor-pointer font-medium">
             {lecture.hasTranscriptOverride ? "Edit your supplied transcript" : "Supply a transcript or correct the extracted text"}
           </summary>
@@ -418,7 +428,7 @@ export default function LectureDetailPage() {
         </details>
       )}
 
-      {!mockMode && lecture.status === "ready" && <RevisionCompare key={"versions-" + lecture.id + lecture.latestJob?.id} lecture={lecture}/>}
+      {!mockMode && !hasDraft && lecture.status === "ready" && <RevisionCompare key={`versions-${lecture.id}-${latestJob?.id}`} lecture={lecture}/>}
 
       {actionError && (
         <div
@@ -429,11 +439,11 @@ export default function LectureDetailPage() {
         </div>
       )}
 
-      <LectureDetailTabs key={`${lecture.id}-${lecture.latestJob?.id}-${lecture.status}`} lecture={lecture} flashcards={lectureFlashcards}
+      <LectureDetailTabs key={`${lecture.id}-${lecture.latestJob?.id}-${lecture.status}-${hasDraft}`} lecture={lecture} flashcards={lectureFlashcards}
         onSeek={!mockMode && (lecture.sourceType === "audio" || lecture.sourceType === "video")
           ? time => { setStartAt(time); setPreviewOpen(true); } : undefined} />
 
-      {!mockMode && lecture.status === "ready" && <SharePanel key={lecture.latestJob?.id ?? lecture.id} lecture={lecture} />}
+      {!mockMode && lecture.status === "ready" && <SharePanel key={`sharing-${lecture.id}-${latestJob?.id}-${hasDraft}`} lecture={lecture} />}
       <MaterialPreviewDialog
         startAt={startAt}
         lecture={previewOpen ? lecture : null}

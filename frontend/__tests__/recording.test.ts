@@ -1,5 +1,14 @@
 import { expect, it } from "vitest";
-import { recordingTime, transcriptDraft } from "@/lib/recording";
+import { recordingTime, replaceTranscriptSection, transcriptDraft } from "@/lib/recording";
+
+it("restores earlier text without overwriting a caption header, identifier or timing", () => {
+  const vtt = "WEBVTT\n\nNOTE weather\n\nfirst\n00:01.000 --> 00:03.000 align:start\nRain falls.\n\n00:04.000 --> 00:06.000\nSnow.";
+  expect(replaceTranscriptSection(vtt, 0, "Water\n\nfalls.")).toBe(vtt.replace("Rain falls.", "Water falls."));
+  expect(replaceTranscriptSection(vtt, 2, "No cue")).toBeUndefined();
+  const srt = "1\r\n00:00:01,000 --> 00:00:03,000\r\nRain";
+  expect(replaceTranscriptSection(srt, 0, "Snow")).toBe("1\n00:00:01,000 --> 00:00:03,000\nSnow");
+  expect(replaceTranscriptSection("A\n\nB", 1, "C")).toBe("A\n\nC");
+});
 
 it("converts recording references into seek positions and ignores page numbers", () => {
   expect(recordingTime("01:00:05.125–01:00:10.000")).toBe(3605.125);

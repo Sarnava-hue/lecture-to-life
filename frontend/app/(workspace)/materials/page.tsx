@@ -443,7 +443,7 @@ export default function MaterialsPage() {
     setReprocessingId(item.id);
     setError("");
     try {
-      await reprocessLecture(item.id);
+      await reprocessLecture(item.id, undefined, undefined, item.status === "ready");
       await loadWorkspace();
     } catch (err) {
       setError(extractApiErrorMessage(err).message);
@@ -802,7 +802,11 @@ export default function MaterialsPage() {
                     {downloadingId === item.id ? "Downloading..." : "Download"}
                   </Button>
 
-                  <Button
+                  {item.latestJob?.details?.awaitingReview ? (
+                    <Button size="sm" variant="outline" render={<Link href={`/lectures/${item.id}`} />}>
+                      Review draft
+                    </Button>
+                  ) : <Button
                     type="button"
                     variant="outline"
                     size="sm"
@@ -823,7 +827,7 @@ export default function MaterialsPage() {
                       }
                     />
                     {item.status === "failed" ? "Retry" : "Reprocess"}
-                  </Button>
+                  </Button>}
 
                   <Button
                     type="button"

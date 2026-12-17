@@ -2550,6 +2550,99 @@
         }
       }
     },
+    "/api/v1/lectures/{lecture_id}/proposal": {
+      "get": {
+        "tags": [
+          "Lectures"
+        ],
+        "summary": "Preview Study Update",
+        "operationId": "preview_study_update_api_v1_lectures__lecture_id__proposal_get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "lecture_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Lecture Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Lectures"
+        ],
+        "summary": "Resolve Study Update",
+        "operationId": "resolve_study_update_api_v1_lectures__lecture_id__proposal_post",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "lecture_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Lecture Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishChoices"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/lectures/{lecture_id}/summarize": {
       "post": {
         "tags": [
@@ -3794,6 +3887,117 @@
             "OAuth2PasswordBearer": []
           }
         ]
+      }
+    },
+    "/api/v1/flashcards/decks/merge": {
+      "post": {
+        "tags": [
+          "Flashcards"
+        ],
+        "summary": "Merge Duplicates",
+        "operationId": "merge_duplicates_api_v1_flashcards_decks_merge_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeCardsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FlashcardResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/flashcards/reviews/history": {
+      "get": {
+        "tags": [
+          "Flashcards"
+        ],
+        "summary": "Review History",
+        "operationId": "review_history_api_v1_flashcards_reviews_history_get",
+        "security": [
+          {
+            "OAuth2PasswordBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "exclusiveMinimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 30,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/flashcards/{flashcard_id}/review": {
@@ -7313,6 +7517,35 @@
         "type": "object",
         "title": "LogoutRequest"
       },
+      "MergeCardsRequest": {
+        "properties": {
+          "versions": {
+            "patternProperties": {
+              "^[1-9][0-9]{0,9}$": {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              }
+            },
+            "type": "object",
+            "maxProperties": 500,
+            "minProperties": 1,
+            "title": "Versions"
+          },
+          "keep": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Keep"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "versions",
+          "keep"
+        ],
+        "title": "MergeCardsRequest"
+      },
       "MessageResponse": {
         "properties": {
           "message": {
@@ -7636,6 +7869,62 @@
           "previewHash"
         ],
         "title": "Publication"
+      },
+      "PublishChoices": {
+        "properties": {
+          "jobId": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Jobid"
+          },
+          "expectedUpdate": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Expectedupdate"
+          },
+          "discard": {
+            "type": "boolean",
+            "title": "Discard",
+            "default": false
+          },
+          "summary": {
+            "type": "boolean",
+            "title": "Summary",
+            "default": false
+          },
+          "conceptMap": {
+            "type": "boolean",
+            "title": "Conceptmap",
+            "default": false
+          },
+          "note": {
+            "type": "boolean",
+            "title": "Note",
+            "default": false
+          },
+          "cards": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "uniqueItems": true,
+            "title": "Cards"
+          },
+          "quiz": {
+            "type": "boolean",
+            "title": "Quiz",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "jobId",
+          "expectedUpdate"
+        ],
+        "title": "PublishChoices"
       },
       "QuizAttemptHistoryItem": {
         "properties": {
@@ -8240,6 +8529,11 @@
       },
       "ReprocessLectureRequest": {
         "properties": {
+          "reviewChanges": {
+            "type": "boolean",
+            "title": "Reviewchanges",
+            "default": false
+          },
           "transcript": {
             "anyOf": [
               {
@@ -8300,6 +8594,36 @@
       },
       "ReviewFlashcardRequest": {
         "properties": {
+          "reviewedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewedat"
+          },
+          "previousEvent": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 8
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previousevent"
+          },
+          "historyOnly": {
+            "type": "boolean",
+            "title": "Historyonly",
+            "default": false
+          },
           "taskId": {
             "anyOf": [
               {

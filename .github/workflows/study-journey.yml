@@ -16,6 +16,7 @@ jobs:
       STUDY_TEST_URL: http://127.0.0.1:3000
       STUDY_EXPECT_WORKER: celery
       STUDY_A11Y: "1"
+      STUDY_PERF: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -31,6 +32,7 @@ jobs:
           docker compose exec -T db psql -U postgres -d lecture_to_life -c "CREATE EXTENSION IF NOT EXISTS vector"
           docker compose exec -T backend python - < scripts/verify_vector.py
           docker compose exec -T backend alembic check
+          docker compose exec -T backend python - < scripts/verify_worker.py
       - name: Run the production client with synthetic coursework
         run: |
           npm --prefix frontend ci

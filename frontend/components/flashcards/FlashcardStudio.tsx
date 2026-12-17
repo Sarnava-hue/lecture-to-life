@@ -3,7 +3,8 @@
 import { downloadDeck } from "@/lib/deck-export";
 import CardOrganizer from "./CardOrganizer";
 
-import {pendingReviews,queueReview,syncReviews} from "@/lib/offline-reviews";
+import {pendingReviews,queuedRatings,queueReview,syncReviews,type PendingReview} from "@/lib/offline-reviews";
+import ReviewHistory from "./ReviewHistory";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   Bookmark,
@@ -208,23 +209,42 @@ export default function FlashcardStudio({
   const [shortcuts,setShortcuts]=useState(true);
   const [allowOffline,setAllowOffline]=useState(false);
   const [pending,setPending]=useState(0);
+  const [conflicts, setConflicts] = useState<PendingReview[]>([]);
+  const syncing = useRef(false);
   const [now,setNow]=useState(0);
-  const flush=useCallback(async()=>{
+  const flush=useCallback(async(historyOnlyKey?: string)=>{
+    if (syncing.current || !navigator.onLine) return;
+    syncing.current = true;
     try {
-      await syncReviews(saved=>setCards(rows=>rows.map(c=>c.id===saved.id?saved:c)));
+      const blocked = await syncReviews(saved=>setCards(rows=>rows.map(c=>c.id===saved.id?saved:c)), historyOnlyKey);
+      setConflicts(blocked);
       setLoadError("");
     } catch(err){ setLoadError(extractApiErrorMessage(err).message); }
-    finally {setPending(pendingReviews().length);}
+    finally {syncing.current = false; setPending(pendingReviews().length);}
   },[]);
   useEffect(()=>{
     if(mockMode) return;
-    const refresh=()=>setNow(Date.now());
-    const timer=window.setInterval(refresh,30000);
-    const first=window.setTimeout(()=>{refresh();setPending(pendingReviews().length);},0);
+    const refresh=async()=>{
+      setNow(Date.now());
+      setPending(pendingReviews().length);
+      if (!navigator.onLine || savingRef.current || editing || organizing || loading) return;
+      if (pendingReviews().length) await flush();
+      if (savingRef.current || syncing.current) return;
+      try {
+        const updated = await fetchFlashcards();
+        if (!savingRef.current) setCards(updated);
+      } catch (err) {setLoadError(extractApiErrorMessage(err).message);}
+    };
+    const timer=window.setInterval(()=>setNow(Date.now()),30000);
+    const first=window.setTimeout(()=>{
+      setNow(Date.now());
+      setPending(pendingReviews().length);
+      if (!loading && pendingReviews().length) void flush();
+    },0);
     window.addEventListener("focus",refresh);
-    window.addEventListener("online",flush);
-    return ()=>{clearTimeout(first);clearInterval(timer);window.removeEventListener("focus",refresh);window.removeEventListener("online",flush);};
-  },[mockMode,flush]);
+    window.addEventListener("online",refresh);
+    return ()=>{clearTimeout(first);clearInterval(timer);window.removeEventListener("focus",refresh);window.removeEventListener("online",refresh);};
+  },[mockMode,flush,loading,editing,organizing]);
   const [cardSearch, setCardSearch] = useState("");
   const deck = useMemo(() => {
     if (queue) {
@@ -303,14 +323,19 @@ export default function FlashcardStudio({
 
       const payload = {
         taskId: next === -1 ? Number(new URLSearchParams(location.search).get("taskId")) || undefined : undefined,
-        eventId:crypto.randomUUID(), expectedUpdate:currentCard.updatedAt,
+        eventId:crypto.randomUUID(), expectedUpdate:currentCard.updatedAt, reviewedAt:new Date().toISOString(),
         flashcardId:targetCardId, rating:resolvedRating, nextMastery, nextReviewLabel,
       };
       const save=async()=>{
-        if(allowOffline && !navigator.onLine){
+        if(allowOffline && (!navigator.onLine || queuedRatings().some(r => r.event.flashcardId === targetCardId))){
           queueReview(payload);setPending(pendingReviews().length);return;
         }
-        return reviewFlashcard(payload);
+        try { return await reviewFlashcard(payload); }
+        catch (err) {
+          if (!allowOffline || extractApiErrorMessage(err).status !== 0) throw err;
+          queueReview(payload);
+          setPending(pendingReviews().length);
+        }
       };
       void save()
         .then((updated) => {
@@ -612,9 +637,10 @@ export default function FlashcardStudio({
               && (!deckName || (card.deck || "General") === deckName))}
             decks={Array.from(new Set(cards.map(card => card.deck || "General")))}
             close={() => setOrganizing(false)}
-            onSaved={(updated, destination) => {
+            onSaved={(updated, destination, removed) => {
               const byId = new Map(updated.map(card => [card.id, card]));
-              setCards(rows => rows.map(card => byId.get(card.id) ?? card));
+              setCards(rows => rows.filter(card => !removed?.includes(card.id)).map(card => byId.get(card.id) ?? card));
+              if (removed) setDeckName(updated[0].deck || "General");
               if (destination) setDeckName(destination);
               else setPaused(Boolean(updated[0].suspended));
               setCardSearch("");
@@ -626,13 +652,30 @@ export default function FlashcardStudio({
           <label><input type="checkbox" checked={allowOffline} onChange={e=>setAllowOffline(e.target.checked)}/> Queue offline ratings on this device</label>
           {pending>0 && <><Button variant="outline" onClick={()=>void flush()}>Sync {pending} pending</Button>
           <Button variant="outline" onClick={()=>{
-            if(window.confirm("Discard unsynced ratings?")){pendingReviews().forEach(k=>localStorage.removeItem(k));setPending(0);}
+            if(window.confirm("Discard unsynced ratings?")){pendingReviews().forEach(k=>localStorage.removeItem(k));setPending(0);setConflicts([]);window.location.reload();}
           }}>Discard pending</Button></>}
         </>}
         <input type="search" className="h-10 rounded-lg border px-3 text-sm" placeholder="Find a card or topic" aria-label="Find a card or topic" value={cardSearch} disabled={reviewSaving} onChange={event => { setCardSearch(event.target.value); resetSession(); }} />
         <Button variant="outline" disabled={!deck.length} onClick={() => downloadDeck(deck,"csv")}>Export CSV</Button>
         <Button variant="outline" disabled={!deck.length} title="Save a private, standalone copy without synced reviews" onClick={() => downloadDeck(deck,"html")}>Save offline deck</Button>
       </div>
+      {!mockMode && <ReviewHistory />}
+      {conflicts.map(({key, event}) => <div key={key} className="space-y-2 rounded-xl border p-4 text-sm">
+        <p role="alert">This card changed or is unavailable. The saved schedule is unchanged.</p>
+        <p>{cards.find(card => card.id === event.flashcardId)?.front ?? "Unavailable card"} · {event.rating}
+          {event.reviewedAt && " · " + new Date(event.reviewedAt).toLocaleString()}</p>
+        <div className="flex flex-wrap gap-2">
+          {cards.some(card => card.id === event.flashcardId) && <Button size="sm" variant="outline"
+            onClick={() => void flush(key)}>Save to history only</Button>}
+          <Button size="sm" variant="outline" onClick={() => {
+            if (!window.confirm("Remove just this unsynced rating from this device?")) return;
+            localStorage.removeItem(key);
+            setConflicts(rows => rows.filter(row => row.key !== key));
+            setPending(pendingReviews().length);
+            void flush();
+          }}>Discard this rating</Button>
+        </div>
+      </div>)}
       {loadError && (
         <p
           role="alert"

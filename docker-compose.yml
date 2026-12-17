@@ -74,6 +74,23 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     command: ["celery", "-A", "app.worker.celery_app", "worker", "--loglevel=info", "--concurrency=2", "--beat", "--schedule=/tmp/lecture-beat"]
+    healthcheck:
+      # Check this specific worker, even if another worker shares the broker.
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import os, socket, sys
+          from celery import Celery
+          app = Celery(broker=os.environ["CELERY_BROKER_URL"])
+          node = "celery@" + socket.gethostname()
+          replies = app.control.inspect(destination=[node], timeout=4).ping() or {}
+          sys.exit(0 if replies.get(node, {}).get("ok") == "pong" else 1)
+      interval: 30s
+      timeout: 10s
+      start_period: 20s
+      retries: 3
     depends_on:
       db:
         condition: service_healthy

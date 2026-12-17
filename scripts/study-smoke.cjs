@@ -6,7 +6,8 @@ const { chromium } = require("playwright-core");
   const base = process.env.STUDY_TEST_URL || "http://127.0.0.1:18762";
   assert(["127.0.0.1", "localhost"].includes(new URL(base).hostname));
   const browser = await chromium.launch({ channel: "chrome", headless: true });
-  const page = await browser.newPage({ viewport: { width: 1366, height: 850 } });
+  const context = await browser.newContext({ viewport: { width: 1366, height: 850 } });
+  const page = await context.newPage();
   const errors = [];
   page.on("pageerror", err => errors.push(err.message));
   page.on("response", res => {
@@ -16,6 +17,13 @@ const { chromium } = require("playwright-core");
   });
   const button = name => page.getByRole("button", { name, exact: typeof name === "string" }).first();
   const go = path => page.goto(base + path, { waitUntil: "domcontentloaded" });
+  const jobs = [];
+  const processUpload = async (format, ready) => {
+    const start = performance.now();
+    await button("Start Processing").click();
+    await ready.waitFor({timeout:60000});
+    jobs.push({format, ms:Math.round(performance.now()-start)});
+  };
   page.setDefaultTimeout(15000);
   try {
     await go("/register");
@@ -29,6 +37,7 @@ const { chromium } = require("playwright-core");
     await page.getByText(/Try a sample/i).first().waitFor();
     assert.equal(await page.evaluate(() => Object.keys(localStorage).some(k => k.includes("token"))), false);
     console.log("Registration and reload passed");
+    if (process.env.STUDY_PERF) await require("./study-performance.cjs")(page.context(), base);
     await go("/lectures/upload");
     await page.locator("input[type=file]").setInputFiles({
       name: "The Water Cycle.txt", mimeType: "text/plain",
@@ -41,7 +50,7 @@ const { chromium } = require("playwright-core");
           return job.status === "ready" && job.queue_backend === process.env.STUDY_EXPECT_WORKER;
         }, { timeout: 60000 })
       : Promise.resolve();
-    await button("Start Processing").click();
+    await processUpload("txt", page.getByText("Open study session").first());
     await readyJob;
     await page.getByText("Open study session").first().click({timeout: 60000});
     await page.locator("#summary-level").selectOption("Advanced");
@@ -102,8 +111,37 @@ const { chromium } = require("playwright-core");
     const rated = page.waitForResponse(r => r.url().endsWith("/review") && r.ok());
     await button(/3\. Good/).waitFor();
     await page.keyboard.press("3");
-    await rated;
+    const firstReview = await rated;
+    const api = new URL(firstReview.url()).origin + "/api/v1";
     await button("Reveal Answer").waitFor();
+    await page.getByLabel("Queue offline ratings on this device").check();
+    await page.context().setOffline(true);
+    await button("Reveal Answer").click();
+    await button(/2\. Hard/).click();
+    await button("Sync 1 pending").waitFor();
+    await button("Reveal Answer").click();
+    await button(/4\. Easy/).click();
+    await button("Sync 2 pending").waitFor();
+    const replayed = page.waitForResponse(r => r.url().endsWith("/review") && r.ok());
+    await page.context().setOffline(false);
+    await replayed;
+    await button("Sync 2 pending").waitFor({state:"hidden"});
+    await page.getByText("Review history across devices").click();
+    await page.getByText(/ · hard · /).first().waitFor();
+    const secondSession = await browser.newContext();
+    const login = await secondSession.request.post(api + "/auth/login", {
+      data:{email:credentials[1], password:credentials[2]},
+    });
+    assert(login.ok());
+    const history = await secondSession.request.get(api + "/flashcards/reviews/history", {
+      headers:{Authorization:"Bearer " + (await login.json()).access_token},
+    });
+    assert(history.ok());
+    const events = (await history.json()).items;
+    assert.deepEqual(events.map(event => event.rating), ["easy","hard","good"]);
+    assert.equal(new Set(events.map(event => event.cardId)).size, 3);
+    await secondSession.close();
+    console.log("Offline replay synced exactly once to a second signed-in session");
     await button("Organize cards").click();
     await button("Select all").click();
     await page.getByLabel("Destination deck").fill("Rainfall revision");
@@ -139,6 +177,8 @@ const { chromium } = require("playwright-core");
     await button("Reprocess").click();
     await rerun;
     await reloaded;
+    await button("Publish selected changes").click({timeout:60000});
+    await button("Publish selected changes").waitFor({state:"hidden"});
     await page.locator("#summary-level").waitFor({timeout: 60000});
     await page.getByText("Compare previous versions").click();
     await button("Use earlier text in draft").waitFor();
@@ -252,9 +292,8 @@ const { chromium } = require("playwright-core");
       name: "Shape.png", mimeType: "image/png", buffer: Buffer.from(png, "base64"),
     });
     const uploaded = page.waitForResponse(r => r.url().endsWith("/lectures/upload") && r.status() === 201);
-    await button("Start Processing").click();
+    await processUpload("png-unreadable", button("Retry"));
     const imageId = (await (await uploaded).json()).lecture_id;
-    await button("Retry").waitFor({timeout: 60000});
     await page.getByRole("link", {name: "Open lecture or provide a transcript"}).click();
     await page.waitForURL("**/lectures/" + imageId);
     await page.getByText(/Supply a transcript/).click();
@@ -287,7 +326,7 @@ const { chromium } = require("playwright-core");
     await page.locator("input[type=file]").setInputFiles({
       name:"Water cycle diagrams.pdf", mimeType:"application/pdf", buffer:pdf,
     });
-    await button("Start Processing").click();
+    await processUpload("pdf", page.getByText("Open study session").first());
     await page.getByText("Open study session").first().click({timeout:60000});
     await button("Preview").click();
     await button("Practice diagrams").click();
@@ -328,7 +367,8 @@ const { chromium } = require("playwright-core");
     await page.getByLabel("Attach transcript to Rain.wav").setInputFiles(
       require("node:path").join(__dirname,"../examples/water-cycle/rain.vtt")
     );
-    await button("Start Processing").click();
+    await processUpload("wav-vtt", page.getByText("Open study session").first());
+    console.log("Upload to visible result", JSON.stringify(jobs));
     await page.getByText("Open study session").first().click({timeout:60000});
     await page.getByText(/Edit your supplied transcript/).click();
     await page.getByLabel("Import captions").setInputFiles(
@@ -338,6 +378,8 @@ const { chromium } = require("playwright-core");
     const corrected = page.waitForResponse(r => r.url().endsWith("/reprocess") && r.ok());
     await button("Process transcript").click();
     await corrected;
+    await button("Publish selected changes").click({timeout:60000});
+    await button("Publish selected changes").waitFor({state:"hidden"});
     await page.locator("#summary-level").waitFor({timeout:60000});
     await page.reload();
     await page.getByRole("tab", {name:/Transcript/}).click();

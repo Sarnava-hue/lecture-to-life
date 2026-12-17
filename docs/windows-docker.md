@@ -49,7 +49,9 @@ node scripts/demo.cjs check
 node scripts/demo.cjs start
 ```
 
-Wait for the website to be ready. Open [Register](http://localhost:3000/register) and use a fictional account and a new test password. Follow the [sample course](../examples/water-cycle/README.md). Press Ctrl+C to stop the website, then run `node scripts/demo.cjs stop` in the same folder. Run `node scripts/demo.cjs status` to see container state. The launcher uses separate storage and keeps the demo database when stopped.
+When Next.js says **Ready**, leave that terminal running and open [Register](http://localhost:3000/register). Use a fictional account and a new test password. Follow the [sample course](../examples/water-cycle/README.md). In a second terminal at the project root, run `node scripts/demo.cjs status` to see the four Docker services. Each should show **healthy**. The worker check sends a ping addressed to that worker through Redis.
+
+Press Ctrl+C in the website terminal to stop the website, then run `node scripts/demo.cjs stop` in the same folder. The launcher keeps the demo database and uploaded files. To resume, open Docker Desktop and run `node scripts/demo.cjs start` once.
 
 ### Manual commands if you want to see each step
 
@@ -66,7 +68,7 @@ docker compose --env-file examples/water-cycle/demo.env -p ltl-demo ps
 Invoke-RestMethod http://localhost:18000/health
 ```
 
-The first build downloads packages and may take several minutes. Expect db, redis and backend to become healthy and worker to run. Check that the worker connects successfully.
+The first build downloads packages and may take several minutes. Expect db, redis, backend and worker to become healthy. If the worker fails its check, inspect the recent log.
 
 ```powershell
 docker compose --env-file examples/water-cycle/demo.env -p ltl-demo logs --tail 50 worker

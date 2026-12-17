@@ -2,6 +2,7 @@
 
 import {useState} from "react";
 import {Button} from "@/components/ui/button";
+import {replaceTranscriptSection} from "@/lib/recording";
 import {apiClient, extractApiErrorMessage} from "@/lib/api-client";
 import type {Lecture} from "@/types/study";
 
@@ -33,10 +34,13 @@ export default function RevisionCompare({lecture}:{lecture:Lecture}) {
   function insert() {
     const field = document.querySelector<HTMLTextAreaElement>('textarea[name="transcript"]');
     if (!field || !old) return;
-    const draft = field.value.split(/\n\s*\n/);
-    if (!window.confirm(`Replace draft paragraph ${Math.min(index,draft.length)+1} with the earlier text? Review the draft before processing.`)) return;
-    draft.splice(Math.min(index,draft.length), 1, old.text);
-    field.value = draft.join("\n\n");
+    const updated = replaceTranscriptSection(field.value, index, old.text);
+    if (updated === undefined) {
+      setMessage("Could not match this section to a caption. Check the cue times and edit the draft manually.");
+      return;
+    }
+    if (!window.confirm("Use the earlier text in this draft section? Review the draft before processing.")) return;
+    field.value = updated;
     field.closest("details")?.setAttribute("open","");
     field.focus();
     setMessage("Draft updated. Review it before choosing Process transcript.");

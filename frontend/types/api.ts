@@ -228,6 +228,9 @@ export interface GenerateFlashcardsRequest {
 }
 
 export interface ReviewFlashcardRequest {
+  reviewedAt?: string;
+  previousEvent?: string;
+  historyOnly?: boolean;
   taskId?: number;
   eventId?: string;
   expectedUpdate?: string;

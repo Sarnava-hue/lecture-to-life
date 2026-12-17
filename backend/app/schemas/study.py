@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from app.schemas.auth import StrId
 from app.schemas.document import LectureResponse
@@ -76,12 +76,19 @@ class CreateFlashcardRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
-class OrganizeCardsRequest(BaseModel):
+class CardSelection(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     versions: dict[
         Annotated[str, Field(pattern=r"^[1-9][0-9]{0,9}$")],
         Annotated[str, Field(min_length=1, max_length=64)],
     ] = Field(min_length=1, max_length=500)
+
+
+class MergeCardsRequest(CardSelection):
+    keep: int = Field(gt=0)
+
+
+class OrganizeCardsRequest(CardSelection):
     action: Literal["move", "suspend", "resume"]
     destination: str | None = Field(default=None, min_length=1, max_length=100, pattern=r"^[^\x00-\x1f]+$")
 
@@ -112,6 +119,9 @@ class GenerateFlashcardsRequest(BaseModel):
 
 
 class ReviewFlashcardRequest(BaseModel):
+    reviewed_at: AwareDatetime | None = Field(default=None, alias="reviewedAt")
+    previous_event: str | None = Field(default=None, alias="previousEvent", min_length=8, max_length=64)
+    history_only: bool = Field(default=False, alias="historyOnly")
     task_id: int | None = Field(default=None, alias="taskId", gt=0)
     event_id: str | None = Field(default=None, alias="eventId", min_length=8, max_length=64)
     expected_update: str | None = Field(default=None, alias="expectedUpdate")

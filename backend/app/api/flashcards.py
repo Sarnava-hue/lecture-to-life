@@ -1,8 +1,9 @@
 from datetime import datetime, timezone
 from typing import Annotated
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, load_only
 
 from app.core.dependencies import get_current_user
@@ -15,10 +16,12 @@ from app.models.tutor import StudyActivityLog
 from app.models.user import User
 from app.schemas.document import format_uploaded_at
 from app.schemas.study import (
+    CardSelection,
     CreateFlashcardRequest,
     FlashcardMastery,
     FlashcardResponse,
     GenerateFlashcardsRequest,
+    MergeCardsRequest,
     OrganizeCardsRequest,
     ReviewFlashcardRequest,
     UpdateFlashcardRequest,
@@ -281,6 +284,21 @@ def organize_cards(
     """Apply one operation to an explicit selection and return the new card versions."""
     if (payload.action == "move") != (payload.destination is not None):
         raise HTTPException(422, "Supply a destination only when moving cards.")
+    cards = _selected_cards(payload, current_user, db)
+    updated_at = datetime.now(timezone.utc)
+    for card in cards:
+        card.updated_at = updated_at
+        if payload.destination is not None:
+            card.deck = payload.destination
+        else:
+            card.suspended = payload.action == "suspend"
+    db.flush()
+    versions = {str(card.id): format_uploaded_at(card.updated_at) for card in cards}
+    db.commit()
+    return versions
+
+
+def _selected_cards(payload: CardSelection, current_user: User, db: Session):
     ids = [int(key) for key in payload.versions]
     cards = db.scalars(
         select(Flashcard)
@@ -297,18 +315,65 @@ def organize_cards(
     for card in cards:
         if payload.versions[str(card.id)] != format_uploaded_at(card.updated_at):
             raise HTTPException(409, "A selected card changed. Reload and select the cards again.")
-    # Stamp the entire batch explicitly so the client and database see the same versions.
-    updated_at = datetime.now(timezone.utc)
+    return cards
+
+
+@router.post("/decks/merge", response_model=FlashcardResponse)
+def merge_duplicates(
+    payload: MergeCardsRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    cards = _selected_cards(payload, current_user, db)
+    kept = next((card for card in cards if card.id == payload.keep), None)
+    if not kept or len(cards) < 2:
+        raise HTTPException(422, "Choose at least two copies and select one to keep.")
+    identities = {
+        (c.document_id, c.source_revision, c.source_ref, c.front, c.back, c.hint, c.topic, c.difficulty)
+        for c in cards
+    }
+    if len(identities) != 1:
+        raise HTTPException(409, "Only identical cards from the same lecture and source revision can merge.")
+    others = [card.id for card in cards if card.id != kept.id]
+    # Preserve event identity and all ratings. Only the chosen schedule advances in future.
+    db.execute(update(ReviewReceipt).where(
+        ReviewReceipt.user_id == current_user.id, ReviewReceipt.card_id.in_(others)
+    ).values(original_card_id=func.coalesce(ReviewReceipt.original_card_id, ReviewReceipt.card_id),
+             card_id=kept.id))
+    kept.is_bookmarked = any(card.is_bookmarked for card in cards)
+    kept.updated_at = datetime.now(timezone.utc)
     for card in cards:
-        card.updated_at = updated_at
-        if payload.destination is not None:
-            card.deck = payload.destination
-        else:
-            card.suspended = payload.action == "suspend"
-    db.flush()
-    versions = {str(card.id): format_uploaded_at(card.updated_at) for card in cards}
+        if card.id != kept.id:
+            db.delete(card)
     db.commit()
-    return versions
+    return _to_flashcard_response(kept, kept.document)
+
+
+@router.get("/reviews/history")
+def review_history(
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    before: int | None = Query(default=None, gt=0),
+    limit: int = Query(default=30, ge=1, le=100),
+):
+    stmt = (
+        select(ReviewReceipt, Flashcard.front, Document.title, Document.filename)
+        .join(Flashcard, Flashcard.id == ReviewReceipt.card_id)
+        .join(Document, Document.id == Flashcard.document_id)
+        .where(ReviewReceipt.user_id == current_user.id, Flashcard.user_id == current_user.id,
+               Document.user_id == current_user.id, Document.is_archived.is_(False))
+    )
+    if before:
+        stmt = stmt.where(ReviewReceipt.id < before)
+    rows = db.execute(stmt.order_by(ReviewReceipt.id.desc()).limit(limit + 1)).all()
+    return {
+        "items": [{
+            "id": r.id, "cardId": str(r.card_id), "front": front, "lecture": title or filename,
+            "rating": r.rating, "reviewedAt": format_uploaded_at(r.reviewed_at or r.created_at),
+            "intervalDays": r.interval_days, "merged": r.original_card_id not in (None, r.card_id),
+        } for r, front, title, filename in rows[:limit]],
+        "before": rows[limit - 1][0].id if len(rows) > limit else None,
+    }
 
 
 @router.post("/{flashcard_id}/review", response_model=FlashcardResponse)
@@ -319,6 +384,21 @@ def review_flashcard(
     db: Annotated[Session, Depends(get_db)],
 ):
     """Apply SM-2 spaced-repetition update for a flashcard review rating."""
+    if payload.event_id:
+        # Serialize duplicate deliveries, including reuse of an event ID on a different card.
+        db.scalar(select(User.id).where(User.id == current_user.id).with_for_update())
+        receipt = db.scalar(select(ReviewReceipt).where(
+            ReviewReceipt.user_id == current_user.id, ReviewReceipt.event_id == payload.event_id))
+        if receipt:
+            if flashcard_id not in (receipt.card_id, receipt.original_card_id) or (
+                receipt.rating and receipt.rating != payload.rating
+            ):
+                raise HTTPException(409, "That review ID was used for a different rating or card.")
+            saved = db.scalar(select(Flashcard).where(
+                Flashcard.user_id == current_user.id, Flashcard.id == receipt.card_id))
+            if not saved or saved.document.is_archived:
+                raise HTTPException(404, "Card unavailable.")
+            return _to_flashcard_response(saved, saved.document)
     row = db.execute(
         select(Flashcard, Document)
         .join(Document, Flashcard.document_id == Document.id)
@@ -334,23 +414,35 @@ def review_flashcard(
         )
 
     card, doc = row
-    if payload.event_id:
-        receipt = db.scalar(select(ReviewReceipt).where(
-            ReviewReceipt.user_id == current_user.id, ReviewReceipt.event_id == payload.event_id))
-        if receipt:
-            if receipt.card_id != card.id:
-                raise HTTPException(409, "Review already used on a different card.")
-            return _to_flashcard_response(card, doc)
-        db.add(ReviewReceipt(event_id=payload.event_id, user_id=current_user.id, card_id=card.id))
-    if card.suspended or doc.is_archived:
+    if doc.is_archived or (card.suspended and not payload.history_only):
         raise HTTPException(409, "Resume this card before reviewing it.")
-    if payload.expected_update and payload.expected_update != format_uploaded_at(card.updated_at):
+    now = datetime.now(timezone.utc)
+    reviewed = min(payload.reviewed_at or now, now)
+    receipt = ReviewReceipt(
+        event_id=payload.event_id or uuid4().hex, user_id=current_user.id, card_id=card.id,
+        original_card_id=card.id, reviewed_at=reviewed, rating=payload.rating,
+    )
+    if payload.history_only:
+        if not payload.event_id:
+            raise HTTPException(422, "A saved review requires an event ID.")
+        db.add(receipt)
+        db.commit()
+        return _to_flashcard_response(card, doc)
+    version = format_uploaded_at(card.updated_at)
+    if payload.previous_event:
+        prior = db.scalar(select(ReviewReceipt).where(
+            ReviewReceipt.user_id == current_user.id, ReviewReceipt.card_id == card.id,
+            ReviewReceipt.event_id == payload.previous_event))
+        if not prior or prior.applied_version != version:
+            raise HTTPException(409, "An earlier rating needs to sync or this card changed elsewhere.")
+    elif payload.expected_update and payload.expected_update != version:
         raise HTTPException(409, "This card changed. Review the current version before syncing.")
     schedule = compute_sm2_schedule(
         rating=payload.rating,
         current_ease_factor=card.ease_factor,
         current_interval_days=card.interval_days,
         current_repetitions=card.repetitions,
+        now=reviewed,
     )
 
     card.mastery = schedule.mastery
@@ -359,6 +451,10 @@ def review_flashcard(
     card.repetitions = schedule.repetitions
     card.next_review_at = schedule.next_review_at
     card.next_review_label = schedule.next_review_label
+    card.updated_at = now
+    receipt.applied_version = format_uploaded_at(now)
+    receipt.interval_days = schedule.interval_days
+    db.add(receipt)
     finish_practice(db, payload.task_id, current_user.id, doc.id, "flashcards")
     card.is_known = payload.rating in {"good", "easy"}
 
