@@ -180,3 +180,6 @@ def test_diagram_labels_do_not_become_summary_prose():
     text = "②\nA\nX Y Z W P Q\n" + sentence
     assert pdf_reading.concise_text(text) == sentence
     assert pdf_reading.concise_text("E = mc²") == "E = mc²"
+    diagram = f"{sentence}\nOrder: D A B C E F\n{sentence}\nPath: (K G L P) A"
+    assert pdf_reading.concise_text(diagram) == sentence
+    assert not pdf_reading.grounded("The root is visited first (A B D E C).", diagram)

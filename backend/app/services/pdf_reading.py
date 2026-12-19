@@ -15,6 +15,7 @@ from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 VISION_MODEL = "qwen3-vl:4b-instruct"
+LABEL_RUN = re.compile(r"\b[A-Z](?:[\s,()]+[A-Z]\b){3,}")
 Result = TypeVar("Result", bound=BaseModel)
 
 
@@ -45,7 +46,7 @@ def unreliable(text: str) -> bool:
 
 def grounded(summary: str, source: str) -> bool:
     """Catch unrelated answers without penalizing short headings or unsegmented scripts."""
-    if unreliable(summary):
+    if unreliable(summary) or LABEL_RUN.search(summary):
         return False
     terms = set(re.findall(r"[a-z]{4,}", summary.casefold()))
     if not terms or not re.search(r"[a-z]{4,}", source.casefold()):
@@ -166,10 +167,16 @@ def concise_text(text: str) -> str:
     """Choose complete sentences or bullet lines, preserving their source order."""
     text = re.sub(r"(?<=[a-z])-\n(?=[a-z])", "", text.strip())
     # Strip isolated diagram labels from prose excerpts only. Keep the source intact.
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    prose = [line for line in lines if not re.fullmatch(r"[A-Z0-9①-⑳\s,()]{1,36}", line)]
+    lines = list(dict.fromkeys(line.strip() for line in text.splitlines() if line.strip()))
+    prose = [
+        line
+        for line in lines
+        if not re.fullmatch(r"[A-Z0-9①-⑳\s,()]{1,36}", line) and not LABEL_RUN.search(line)
+    ]
     if any(len(line) >= 25 for line in prose):
         text = "\n".join(prose)
+    elif LABEL_RUN.search(text):
+        return "This page contains a labeled diagram or sequence. Check the original for the exact order."
     flat = " ".join(text.split())
     sentences = re.split(r"(?<=[.!?।。])\s+", flat)
     if len(sentences) < 2 and len(flat) > 260:

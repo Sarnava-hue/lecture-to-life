@@ -272,7 +272,7 @@ def _extract_pdf_segments(
             if total_chars > settings.MAX_EXTRACTED_CHARS:
                 raise ExtractionLimit("Split this lecture into smaller files before processing.")
             pages_text.append(text)
-            if summarize and not digest:
+            if summarize and (not digest or not grounded(digest.summary, text)):
                 digest = digest_text(text)
         ref = f"Page {index}"
         segment = {"id": f"{lecture_id}-p{index}", "label": ref, "reference": ref, "text": text}
