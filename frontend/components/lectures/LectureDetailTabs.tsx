@@ -104,8 +104,10 @@ export default function LectureDetailTabs({
       "",
       displayedSummary,
       "",
-      "Key Takeaways:",
+      ...(isPageSummary ? ["Page summaries"] : []),
       ...(activeVariant?.sections ?? []).map(section => [section.heading, section.content, section.sourceRef].filter(Boolean).join("\n")),
+      "",
+      "Key takeaways",
       ...displayedTakeaways.map((point) => `- ${point}`),
     ].join("\n");
 
@@ -133,7 +135,8 @@ export default function LectureDetailTabs({
     const cacheKey = `${targetMode}:${targetLevel}`;
     const cachedVariant =
       variants[cacheKey];
-    if (!regenerate && cachedVariant?.generationVersion && cachedVariant.sourceRevision === lecture.sourceRevision) {
+    if (!regenerate && cachedVariant?.generationVersion && (!isPdf || cachedVariant.generationVersion >= 4)
+      && cachedVariant.sourceRevision === lecture.sourceRevision) {
       setActiveVariant(cachedVariant);
       return;
     }
@@ -173,6 +176,9 @@ export default function LectureDetailTabs({
   }
 
   const displayedSummary = activeVariant?.summary || lecture.summary;
+  const isPdf = lecture.sourceType === "pdf" && !lecture.hasTranscriptOverride;
+  const isPageSummary = isPdf && activeVariant?.sections?.some(section => /^Page \d+$/.test(section.sourceRef ?? ""));
+  const unreadable = isPdf ? lecture.segments.filter(s => !s.text.trim()).map(s => s.reference) : [];
   const displayedTakeaways =
     activeVariant?.keyTakeaways && activeVariant.keyTakeaways.length > 0
       ? activeVariant.keyTakeaways
@@ -210,7 +216,7 @@ export default function LectureDetailTabs({
                 Lecture Summary
               </CardTitle>
               <CardDescription className="mt-1">
-                {String(lecture.latestJob?.details?.generation ?? "Lecture material")} · Choose a study format and explanation level.
+                {isPdf ? "Check each page against the original PDF, especially formulas and handwriting." : "Choose a study format and explanation level."}
               </CardDescription>
             </div>
 
@@ -319,6 +325,14 @@ export default function LectureDetailTabs({
               </div>
             )}
 
+            {isPdf && activeVariant && (activeVariant.generationVersion ?? 0) < 4 && (
+              <p className="rounded-lg border p-3 text-sm" role="status">
+                This PDF used the earlier reader. If the text looks wrong, choose Reprocess above to read the original pages again, then review the draft.
+              </p>
+            )}
+            {unreadable.length > 0 && <p role="status" className="rounded-lg border p-3 text-sm">
+              No reliable text was found on {unreadable.join(", ")}. Check those pages in Preview or supply a corrected transcript.
+            </p>}
             {activeVariant?.method && <p className="text-xs text-muted-foreground">
               {activeVariant.method} · Source revision {activeVariant.sourceRevision} · Generation version {activeVariant.generationVersion}
             </p>}
@@ -327,25 +341,25 @@ export default function LectureDetailTabs({
             {activeVariant?.sections && activeVariant.sections.length > 0 && (
               <div className="space-y-2.5">
                 <h3 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-                  Structured Breakdown
+                  {isPageSummary ? "Page summaries" : "Structured Breakdown"}
                 </h3>
                 <div className="grid gap-3 md:grid-cols-2">
                   {activeVariant.sections.map((sec, idx) => (
                     <div
                       key={`${sec.heading}-${idx}`}
-                      className="rounded-xl border border-border bg-muted/20 p-3.5 text-sm"
+                      className="min-w-0 wrap-anywhere rounded-xl border border-border bg-muted/20 p-3.5 text-sm"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <p className="font-semibold text-foreground">
                           {sec.heading}
                         </p>
-                        {sec.sourceRef && (
+                        {sec.sourceRef && sec.sourceRef !== sec.heading && (
                           <Badge variant="outline" className="text-[11px]">
                             {sec.sourceRef}
                           </Badge>
                         )}
                       </div>
-                      <p className="mt-1.5 text-xs leading-5 text-muted-foreground">
+                      <p className="mt-1.5 text-sm leading-6 text-foreground/90">
                         {sec.content}
                       </p>
                     </div>

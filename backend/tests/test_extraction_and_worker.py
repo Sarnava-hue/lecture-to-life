@@ -226,8 +226,11 @@ def test_pymupdf_scanned_pdf_raster_ocr_fallback(
     monkeypatch.setattr(extraction_service.shutil, "which", lambda _cmd: "tesseract")
     monkeypatch.setattr(
         extraction_service.pytesseract,
-        "image_to_string",
-        lambda _img: "Scanned OCR Calculus Notes",
+        "image_to_data",
+        lambda _img, **kwargs: {
+            "text": ["Scanned OCR Calculus Notes"], "conf": [96],
+            "block_num": [1], "par_num": [1], "line_num": [1],
+        },
     )
 
     full_text, segments, duration = extraction_service.extract_lecture_content(

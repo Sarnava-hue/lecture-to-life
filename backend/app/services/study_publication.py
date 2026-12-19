@@ -18,6 +18,7 @@ from app.services.gemini_service import (
     build_deterministic_study_note,
     sample_sections,
 )
+from app.services.pdf_reading import page_sections
 
 
 class PublishChoices(BaseModel):
@@ -185,7 +186,7 @@ def publish_study(
             )
 
     completed_at = datetime.now(timezone.utc)
-    default_sections = [
+    default_sections = page_sections(segments) or [
         {
             "heading": str(seg.get("label") or f"Section {idx}"),
             "content": str(seg.get("text") or "")[:360].strip(),

@@ -370,6 +370,8 @@ export default function LectureUploader() {
       setForeground(uploadRes.lecture_id, true);
       void pollLectureStatus(uploadRes.lecture_id, {
         signal: controller.signal,
+        // Handwritten pages can take several minutes on a local GPU.
+        maxAttempts: item.file.type === "application/pdf" ? 900 : undefined,
         onTick: (tick) => {
           updateItem(item.localId, {
             ...(typeof tick.progress === "number"

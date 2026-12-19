@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import docx
 from fastapi.testclient import TestClient
-from PIL import Image
+from PIL import Image, ImageDraw
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
@@ -237,7 +237,9 @@ def test_scanned_pdf_triggers_ocr_fallback(
     app.state.gemini_client = _FakeGeminiClient()
 
     pdf_buf = io.BytesIO()
-    Image.new("RGB", (80, 40), "white").save(pdf_buf, format="PDF")
+    slide = Image.new("RGB", (320, 60), "white")
+    ImageDraw.Draw(slide).text((10, 10), "Scanned Slide: Gradient descent", fill="black")
+    slide.save(pdf_buf, format="PDF")
     scanned_pdf = pdf_buf.getvalue()
 
     upload = client.post(

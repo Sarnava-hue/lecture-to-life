@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
@@ -20,6 +21,7 @@ from pypdf import PdfReader
 from app.core.config import settings
 from app.services.captions import caption_segments, start_time
 from app.services.diagram_sources import ordered_slides
+from app.services.pdf_reading import digest_text, grounded, read_scan, unreliable
 from app.services.pdf_runtime import pdf_operation
 
 logger = logging.getLogger(__name__)
@@ -78,7 +80,22 @@ def _run_ocr_on_bytes(
     if has_tesseract:
         try:
             with Image.open(io.BytesIO(data)) as pil_image:
-                text = pytesseract.image_to_string(pil_image).strip()
+                words = pytesseract.image_to_data(
+                    pil_image, output_type=pytesseract.Output.DICT, timeout=30
+                )
+                lines = {}
+                confidence = []
+                for i, word in enumerate(words["text"]):
+                    if not word.strip():
+                        continue
+                    key = tuple(words[k][i] for k in ("block_num", "par_num", "line_num"))
+                    lines.setdefault(key, []).append(word.strip())
+                    confidence.append(float(words["conf"][i]))
+                candidate = "\n".join(" ".join(line) for line in lines.values())
+                if (confidence and sum(confidence) / len(confidence) >= 75
+                        and sum(c < 50 for c in confidence) <= len(confidence) * 0.18
+                        and not unreliable(candidate)):
+                    text = candidate
         except Exception as exc:
             logger.warning("Tesseract OCR failed on image: %s", exc)
 
@@ -92,7 +109,7 @@ def _run_ocr_on_bytes(
         except Exception as exc:
             logger.warning("Gemini OCR failed on image: %s", exc)
 
-    return text.strip()
+    return "" if unreliable(text) else text.strip()
 
 
 def _extract_pdf_page_tables(page: Any) -> list[str]:
@@ -126,30 +143,40 @@ def _extract_pdf_page_tables(page: Any) -> list[str]:
     return formatted
 
 
-def _ocr_pdf_page_fallback(
-    pymupdf_page: Any,
-    pypdf_page: Any | None = None,
-    gemini_client: Any = None,
-) -> str:
-    """Render full PDF page via PyMuPDF for OCR, with embedded-image fallback."""
-    try:
-        area = pymupdf_page.rect.width * pymupdf_page.rect.height
-        dpi = min(180, int(72 * (12000000 / max(1, area)) ** 0.5))
-        if dpi < 20:
-            return ""
-        pixmap = pymupdf_page.get_pixmap(dpi=dpi, alpha=False)
-        png_bytes = pixmap.tobytes("png")
-        rendered_text = _run_ocr_on_bytes(
-            png_bytes, mime_type="image/png", gemini_client=gemini_client
-        )
-        if rendered_text:
-            return rendered_text
-    except Exception as exc:
-        logger.warning("PyMuPDF page raster OCR failed: %s", exc)
+def _render_page(page: Any) -> bytes:
+    area = page.rect.width * page.rect.height
+    dpi = min(180, int(72 * (12000000 / max(1, area)) ** 0.5))
+    if dpi < 20:
+        return b""
+    raster = page.get_pixmap(dpi=dpi, alpha=False)
+    # Do not ask a generative reader to infer content from a blank sheet.
+    if raster.is_unicolor:
+        return b""
+    return raster.tobytes("png")
 
-    if pypdf_page is not None:
-        return _ocr_pdf_page_images(pypdf_page, gemini_client=gemini_client)
-    return ""
+
+def _pdf_page(page: Any) -> tuple[str, bytes]:
+    """Copy native data while holding the PDF lock. Run OCR after releasing it."""
+    text = (page.get_text("text", sort=True) or "").strip()
+    if unreliable(text):
+        text = ""
+    tables = [t for t in _extract_pdf_page_tables(page) if t not in text and not unreliable(t)]
+    if tables:
+        text = "\n\n".join([text, *(f"[Table]\n{t}" for t in tables)]).strip()
+    if len(text) < 20:
+        return text, _render_page(page)
+    # A header or watermark can be the only text layer over a scanned page.
+    if any(
+        pymupdf.Rect(info["bbox"]).get_area() >= page.rect.get_area() * 0.6
+        for info in page.get_image_info()
+    ):
+        # Scanners often save their own invisible OCR behind the photograph.
+        spans = page.get_texttrace()
+        if spans and all(span.get("type") == 3 for span in spans):
+            return "", _render_page(page)
+        if len(text) < 200:
+            return text, _render_page(page)
+    return text, b""
 
 
 def _ocr_pdf_page_images(page: Any, gemini_client: Any = None) -> str:
@@ -187,87 +214,73 @@ def _check_pages(count: int) -> None:
         raise ExtractionLimit(f"Split the PDF into files with at most {settings.MAX_PDF_PAGES} pages.")
 
 
+def _pdf_sources(file_path: Path, gemini_client: Any):
+    try:
+        with pdf_operation():
+            doc = pymupdf.open(str(file_path))
+    except Exception as exc:
+        logger.warning("Using secondary PDF reader (%s)", type(exc).__name__)
+        reader = PdfReader(str(file_path))
+        _check_pages(len(reader.pages))
+        for page in reader.pages:
+            text = (page.extract_text() or "").strip()
+            if unreliable(text) or len(text) < 20:
+                text = _ocr_pdf_page_images(page, gemini_client=gemini_client) or text
+            yield len(reader.pages), text, b""
+        return
+    try:
+        with pdf_operation():
+            count = len(doc)
+            _check_pages(count)
+        for index in range(count):
+            with pdf_operation():
+                try:
+                    text, image = _pdf_page(doc[index])
+                except Exception as exc:
+                    logger.warning("Cannot read PDF page %d (%s)", index + 1, type(exc).__name__)
+                    text, image = "", b""
+            yield count, text, image
+    finally:
+        with pdf_operation():
+            doc.close()
+
+
 def _extract_pdf_segments(
-    file_path: Path, lecture_id: int, gemini_client: Any = None
+    file_path: Path, lecture_id: int, gemini_client: Any = None, *,
+    summarize: bool = True, progress: Callable[[int, int], None] | None = None,
 ) -> tuple[str, list[dict[str, Any]], str]:
     pages_text: list[str] = []
     segments: list[dict[str, Any]] = []
-
-    try:
-        with pdf_operation(), pymupdf.open(str(file_path)) as pdf_doc:
-            page_count = len(pdf_doc)
-            _check_pages(page_count)
-            for index, page in enumerate(pdf_doc, start=1):
-                text = (page.get_text("text") or "").strip()
-
-                table_blocks = _extract_pdf_page_tables(page)
-                if table_blocks:
-                    new_tables = [
-                        block for block in table_blocks if block not in text
-                    ]
-                    if new_tables:
-                        table_text = "\n\n".join(
-                            f"[Table]\n{block}" for block in new_tables
-                        )
-                        text = (
-                            f"{text}\n\n{table_text}".strip()
-                            if text
-                            else table_text
-                        )
-
-                if len(text) < 20:
-                    ocr_text = _ocr_pdf_page_fallback(
-                        page, gemini_client=gemini_client
-                    )
-                    if ocr_text:
-                        text = f"{text}\n{ocr_text}".strip() if text else ocr_text
-
-                if text:
-                    pages_text.append(text)
-                    segments.append(
-                        {
-                            "id": f"{lecture_id}-p{index}",
-                            "label": f"Page {index}",
-                            "reference": f"Page {index}",
-                            "text": text,
-                        }
-                    )
-
-        duration = f"{page_count} page" if page_count == 1 else f"{page_count} pages"
-        return "\n\n".join(pages_text), segments, duration
-    except ExtractionLimit:
-        raise
-    except Exception as exc:
-        logger.warning(
-            "PyMuPDF extraction failed for %s; falling back to pypdf: %s",
-            file_path.name,
-            exc,
-        )
-
-    pages_text.clear()
-    segments.clear()
-    reader = PdfReader(str(file_path))
-    _check_pages(len(reader.pages))
-    for index, page in enumerate(reader.pages, start=1):
-        text = (page.extract_text() or "").strip()
-        if len(text) < 20:
-            ocr_text = _ocr_pdf_page_images(page, gemini_client=gemini_client)
-            if ocr_text:
-                text = f"{text}\n{ocr_text}".strip() if text else ocr_text
-
+    total_chars = 0
+    count = 0
+    for index, (count, text, image) in enumerate(_pdf_sources(file_path, gemini_client), 1):
+        if progress:
+            progress(index, count)
+        digest = None
+        if image:
+            # Prefer the local reader for handwriting. A nonempty OCR string alone
+            # is insufficient evidence that the page was recognized.
+            digest = read_scan(image, summarize=summarize)
+            if digest:
+                text = digest.text.strip()
+            else:
+                text = _run_ocr_on_bytes(image, gemini_client=gemini_client) or text
+        if unreliable(text) or (image and len(text) < 4):
+            text = ""
         if text:
+            total_chars += len(text) + (2 if pages_text else 0)
+            if total_chars > settings.MAX_EXTRACTED_CHARS:
+                raise ExtractionLimit("Split this lecture into smaller files before processing.")
             pages_text.append(text)
-            segments.append(
-                {
-                    "id": f"{lecture_id}-p{index}",
-                    "label": f"Page {index}",
-                    "reference": f"Page {index}",
-                    "text": text,
-                }
-            )
-
-    page_count = len(reader.pages)
-    duration = f"{page_count} page" if page_count == 1 else f"{page_count} pages"
+            if summarize and not digest:
+                digest = digest_text(text)
+        ref = f"Page {index}"
+        segment = {"id": f"{lecture_id}-p{index}", "label": ref, "reference": ref, "text": text}
+        if text and summarize and digest and grounded(digest.summary, text):
+            segment["pageSummary"] = " ".join(digest.summary.split())[:900]
+            segment["pageHeading"] = " ".join(digest.heading.split())[:100]
+        segments.append(segment)
+    duration = "1 page" if count == 1 else f"{count} pages"
     return "\n\n".join(pages_text), segments, duration
 
 
@@ -777,6 +790,8 @@ def extract_lecture_content(
     lecture_id: int,
     content_type: str = "",
     gemini_client: Any = None,
+    summarize: bool = True,
+    progress: Callable[[int, int], None] | None = None,
 ) -> tuple[str, list[dict[str, Any]], str]:
     """Extract raw text, structured segments, and duration label from a lecture file."""
     if not file_path.exists():
@@ -784,7 +799,7 @@ def extract_lecture_content(
 
     if source_type == "pdf":
         return _extract_pdf_segments(
-            file_path, lecture_id, gemini_client=gemini_client
+            file_path, lecture_id, gemini_client=gemini_client, summarize=summarize, progress=progress
         )
 
     if source_type == "docx":

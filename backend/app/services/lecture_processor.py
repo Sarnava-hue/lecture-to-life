@@ -113,6 +113,7 @@ def _run_single_attempt(
         if job.started_at is None:
             job.started_at = now
         reviewing = bool((job.details or {}).get("reviewChanges"))
+        targets = list(job.details["targets"] if reviewing else document.targets if document.targets is not None else ["summary"])
         supplied = job.proposal["transcript"] if reviewing else document.transcript_override
         original_duration = document.duration
         storage_path, source_type, mime = document.storage_path, document.source_type, document.content_type
@@ -133,18 +134,32 @@ def _run_single_attempt(
                         duration if segments and segments[0]["label"].startswith("Caption ") else "Recording"
                     )
             else:
+                def page_progress(index: int, count: int):
+                    current = db.get(Document, lecture_id, with_for_update=True, populate_existing=True)
+                    active = db.get(ProcessingJob, resolved_job_id, populate_existing=True)
+                    if not current or not active or active.status != "processing" or active.attempts != attempt:
+                        raise RuntimeError("Processing lease ended")
+                    active.progress = current.progress = 15 + (index - 1) * 25 // count
+                    active.stage = f"Reading page {index} of {count}"
+                    active.details = {**active.details, "page": index, "pages": count}
+                    active.updated_at = datetime.now(timezone.utc)
+                    db.commit()
+
                 extracted_text, segments, duration = extract_lecture_content(
                     file_path=file_path,
                     source_type=source_type,
                     lecture_id=lecture_id,
                     content_type=mime,
                     gemini_client=gemini_client,
+                    summarize="summary" in targets,
+                    progress=page_progress,
                 )
 
             if len(extracted_text) > settings.MAX_EXTRACTED_CHARS:
                 raise ExtractionLimit("Split this lecture into smaller files before processing.")
             if not extracted_text.strip() or not any(seg.get("text", "").strip() for seg in segments):
                 raise UnreadableSource({
+                    "pdf": "No PDF page could be read reliably. Start the local handwriting reader, upload a clearer scan or supply a transcript.",
                     "audio": "No speech extracted. Upload a transcript or enable transcription and retry.",
                     "video": "No readable content. Supply captions or enable transcription and retry.",
                     "image": "No readable text. Try a clearer scan or enable OCR.",
@@ -162,6 +177,7 @@ def _run_single_attempt(
                 **(dict(job.details) if isinstance(job.details, dict) else {}),
                 "source_type": document.source_type,
                 "segment_count": len(segments),
+                "unreadablePages": [s["reference"] for s in segments if source_type == "pdf" and not s["text"]],
                 "studentTranscript": bool(supplied),
                 "extracted_chars": len(extracted_text),
             }
@@ -188,7 +204,6 @@ def _run_single_attempt(
                 owner.preferred_quiz_difficulty if owner else "Medium"
             )
 
-            targets = list(job.details["targets"] if reviewing else document.targets if document.targets is not None else ["summary"])
             title, subject = document.title or document.filename, document.subject or "General"
             db.commit()
             bundle = generate_study_bundle(

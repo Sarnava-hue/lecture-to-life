@@ -53,6 +53,20 @@ When Next.js says **Ready**, leave that terminal running and open [Register](htt
 
 Press Ctrl+C in the website terminal to stop the website, then run `node scripts/demo.cjs stop` in the same folder. The launcher keeps the demo database and uploaded files. To resume, open Docker Desktop and run `node scripts/demo.cjs start` once.
 
+### Reading handwritten PDFs
+
+The demo can use a vision model on this computer. For the first setup, install [Ollama](https://ollama.com/download/windows), open it and run the following command in PowerShell. The [instruction model](https://ollama.com/library/qwen3-vl:4b-instruct) takes about 3.3 GB to download. The exact tag matters.
+
+```powershell
+ollama pull qwen3-vl:4b-instruct
+```
+
+Leave Ollama running. The demo worker contacts it through Docker Desktop on port 11434. It sends a rendered image for a scanned page or text for a digital page to the local model. Keep Ollama on your own machine. There is no need to open an inbound firewall port. The demo has no Gemini key. Outside the demo, set `LOCAL_PDF_VISION=true` for both the API and worker to enable this reader. Direct Python runs use loopback. Compose uses `host.docker.internal`. Existing cloud settings and the account's local-only preference still apply to Gemini.
+
+Choose Summary when uploading the PDF. The first page may take longer while the model loads. You can keep studying while the worker reads the pages. Open **Page summaries** and check the indicated pages against the original, especially handwriting, mathematical notation and diagrams. If the local model is unavailable, the demo can still use selectable text and high-confidence printed OCR. Blank or unreliable pages have a notice. If no pages are readable, try a clearer scan or provide a transcript.
+
+For an earlier upload with bad text, choose **Reprocess** on the lecture, compare the draft, then publish the corrected summary. **Regenerate** uses the saved text and does not reread the PDF. Reprocessing preserves existing notebooks, quizzes and card reviews. Select new study items in the draft if you want updated copies.
+
 ### Manual commands if you want to see each step
 
 Stop any frontend using port 3000 with Ctrl+C in its terminal. Change the first path below if you cloned elsewhere. These environment changes apply only to the current terminal. The demo file replaces the project's default Compose environment file. The commands also clear cloud and mail settings inherited from Windows in this window.

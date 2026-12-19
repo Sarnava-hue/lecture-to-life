@@ -43,6 +43,8 @@ class Settings(BaseSettings):
         "gemini-3.8-flash",
     ]
     GEMINI_EMBEDDING_MODEL: str = "gemini-embedding-001"
+    LOCAL_PDF_VISION: bool = False
+    OLLAMA_ON_DOCKER_HOST: bool = False
 
     ENVIRONMENT: str = "development"
     CORS_ORIGINS: list[str] | str = [

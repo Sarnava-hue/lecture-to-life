@@ -41,6 +41,16 @@ function run() {
     return;
   }
   if (!existsSync(next)) throw new Error("Install frontend packages with npm.cmd --prefix frontend ci and retry.");
+  // On Windows the Ollama CLI also starts the installed desktop service.
+  const reader = spawnSync("ollama", ["list"], {
+    windowsHide: true, encoding: "utf8", timeout: 15000,
+    env: { ...env, OLLAMA_HOST: "127.0.0.1:11434" },
+  });
+  if (reader.status === 0 && /^qwen3-vl:4b-instruct\s/m.test(reader.stdout)) {
+    console.log("Local PDF handwriting reader detected.");
+  } else {
+    console.log("For handwritten PDFs, start Ollama and run ollama pull qwen3-vl:4b-instruct. Printed text still works without it.");
+  }
   docker([...project, "up", "-d", "--build", "--wait", "--wait-timeout", "240"]);
   docker([...project, "ps"]);
   console.log("Once the website is ready, open http://localhost:3000/register with a fictional account.");
