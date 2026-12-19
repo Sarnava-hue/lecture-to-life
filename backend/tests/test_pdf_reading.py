@@ -154,3 +154,22 @@ def test_local_model_is_opt_in_and_ignores_incomplete_output(monkeypatch):
     assert calls[1][0] == "http://host.docker.internal:11434/api/chat"
     assert calls[1][1]["model"] == "qwen3-vl:4b-instruct"
     assert len(calls[1][1]["messages"][0]["images"]) == 1
+
+
+def test_summary_without_transcription_requires_a_second_read(monkeypatch):
+    sizes = []
+
+    def read(prompt, schema, image, *, resolution=1120):
+        sizes.append(resolution)
+        if len(sizes) == 1:
+            return schema(text="", heading="Unknown", summary="Unsupported claims.")
+        return schema(
+            text="x squared equals x times x.",
+            heading="Powers",
+            summary="Squaring multiplies x by itself.",
+        )
+
+    monkeypatch.setattr(pdf_reading, "_ask_local", read)
+    result = pdf_reading.read_scan(b"test")
+    assert sizes == [1120, 1700]
+    assert result.heading == "Powers" and "Unknown" not in result.summary
