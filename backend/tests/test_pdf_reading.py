@@ -173,3 +173,10 @@ def test_summary_without_transcription_requires_a_second_read(monkeypatch):
     result = pdf_reading.read_scan(b"test")
     assert sizes == [1120, 1700]
     assert result.heading == "Powers" and "Unknown" not in result.summary
+
+
+def test_diagram_labels_do_not_become_summary_prose():
+    sentence = "Split the sequence at the root to find each subtree."
+    text = "②\nA\nX Y Z W P Q\n" + sentence
+    assert pdf_reading.concise_text(text) == sentence
+    assert pdf_reading.concise_text("E = mc²") == "E = mc²"
